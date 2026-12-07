@@ -316,6 +316,8 @@ function drawVerification() {
   document.getElementById("ecmlegend").hidden = !ecmMode;
   const adv = pick(ecmMode ? "g_advection" : "advection"), per = pick(ecmMode ? "g_persistence" : "persistence");
   const ecm = ecmMode ? pick("g_ecmwf") : [];
+  const dec = pick(ecmMode ? "g_decay" : "decay") || [];
+  document.getElementById("declegend").hidden = !dec.some(v => v !== null);
   if (!V || !adv.some(v => v !== null)) {
     info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם באזור המכ\"ם (או שהמכ\"ם כבוי), אז אין מה לבדוק."
       : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. התוצאות נשמרות מהיום והלאה, כל עוד המכ\"ם פעיל.";
@@ -335,14 +337,16 @@ function drawVerification() {
   g.textAlign = "center";
   L.forEach(t => { if (t % 10 === 0 || t === 5) g.fillText(String(t), xv(t), H - pad.b + 14); });
   g.fillText("דקות קדימה", (pad.l + W - pad.r) / 2, H - 4);
-  const line = (arr, col, w) => {
+  const line = (arr, col, w, dash) => {
+    g.setLineDash(dash || []);
     g.strokeStyle = col; g.lineWidth = w; g.beginPath(); let started = false;
     arr.forEach((v, i) => { if (v === null) return; const x = xv(L[i]), y = yv(v); started ? g.lineTo(x, y) : g.moveTo(x, y); started = true; });
-    g.stroke(); g.fillStyle = col;
-    arr.forEach((v, i) => { if (v !== null) { g.beginPath(); g.arc(xv(L[i]), yv(v), 3, 0, 7); g.fill(); } });
+    g.stroke(); g.setLineDash([]); g.fillStyle = col;
+    if (!dash) arr.forEach((v, i) => { if (v !== null) { g.beginPath(); g.arc(xv(L[i]), yv(v), 3, 0, 7); g.fill(); } });
   };
   line(per, "#98a2b3", 2);
   if (ecmMode) line(ecm, "#e8710a", 2.5);
+  line(dec, "#6941c6", 2, [6, 4]);
   line(adv, "#1f78d1", 2.5);
   g.font = "bold 11px system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {

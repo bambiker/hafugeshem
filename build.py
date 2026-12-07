@@ -14,12 +14,13 @@ from PIL import Image
 import nowcast as n
 import nowcast2 as m
 import nwp
+import decay
 
 IL = ZoneInfo("Asia/Jerusalem")
 LEADS = list(range(5, 61, 5))
 # adv/per: forecast and persistence on a dense grid of radar pixels where it rained lately.
 # g_adv/g_per/g_nwp: the same plus ECMWF, on the 0.25° ECMWF grid, so the three are compared on the same points.
-KEYS = ["adv", "per", "g_adv", "g_per", "g_nwp"]
+KEYS = ["adv", "per", "dec", "g_adv", "g_per", "g_nwp", "g_dec"]   # dec: experimental small-cell decay
 zero = lambda: [[0, 0, 0] for _ in LEADS]
 STATS_EVERY = timedelta(minutes=15)
 TFMT = "%Y-%m-%dT%H:%M:00"
@@ -87,10 +88,12 @@ def verify_each(allf, snaps):
     gpx = np.array([n.to_px(la, lo, w, h) for la, lo in nwp.POINTS])
     gx0, gy0 = gpx[:, 0], gpx[:, 1]
     res = {}
+    dc = decay.Decay(sample_many, m.RAIN_MM)
     for i in range(6, len(allf) - 1):
         t0, f0 = allf[i]
         past = allf[i - 6:i + 1]
         U, V, _, (cy, cx) = m.motion_field(past)
+        dc.prepare(past, U, V, cy, cx)
         counts = {k: zero() for k in KEYS}
         xs, ys = xs0.copy(), ys0.copy()
         gx, gy = gx0.copy(), gy0.copy()
@@ -120,6 +123,9 @@ def verify_each(allf, snaps):
 
             add("adv", obs, box_mean(f0, xs, ys))
             add("per", obs, box_mean(f0, xs0, ys0))
+            dfield, dthr = dc.field(minute)
+            as_rain = lambda v: np.where(np.isnan(v), np.nan, (v >= dthr).astype(float) * 1e3)   # >= RAIN_MM when wet
+            add("dec", obs, as_rain(box_mean(dfield, xs, ys)))
             ecm, model = nwp.rain_at(snaps, t0, target, m.RAIN_MM)
             if ecm is not None:
                 has_nwp = True
@@ -129,6 +135,7 @@ def verify_each(allf, snaps):
                 add("g_adv", gobs, box_mean(f0, gx, gy))
                 add("g_per", gobs, box_mean(f0, gx0, gy0))
                 add("g_nwp", gobs, ecm, is_bool=True)
+                add("g_dec", gobs, as_rain(box_mean(dfield, gx, gy)))
                 counts["model"] = model
         counts["complete"] = complete
         counts["has_nwp"] = has_nwp
@@ -156,7 +163,8 @@ def summarise(groups, label_from, label_to, n_forecasts):
     for metric, f in (("csi", pct), ("pod", pod), ("far", far)):
         res[metric] = {name: [f(c) for c in tot[key]] for key, name in
                        (("adv", "advection"), ("per", "persistence"), ("g_adv", "g_advection"),
-                        ("g_per", "g_persistence"), ("g_nwp", "g_ecmwf"))}
+                        ("g_per", "g_persistence"), ("g_nwp", "g_ecmwf"),
+                        ("dec", "decay"), ("g_dec", "g_decay"))}
     # kept for older pages
     res["advection"], res["persistence"] = res["csi"]["advection"], res["csi"]["persistence"]
     return res
