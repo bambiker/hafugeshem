@@ -232,3 +232,40 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
   };
   document.getElementById("ioshelp-close").onclick = () => { help.hidden = true; };
 })();
+
+// ---- verification: success rate by lead time, forecast vs persistence ----
+function drawVerification() {
+  const V = META.verification; if (!V) return;
+  const info = document.getElementById("verinfo");
+  if (!V.advection.some(v => v !== null)) { info.textContent = "בשעתיים האחרונות כמעט לא ירד גשם באזור המכ\"ם, אז אין מה לבדוק."; return; }
+  info.innerHTML = `בדיקה על נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}: מכל תמונה בעבר "חזינו" קדימה והשווינו למה שהמכ"ם הראה בפועל.<br>` +
+    `אחוז הצלחה = מתוך המקומות שבהם ירד גשם או שחזינו גשם, בכמה צדקנו. (במקומות שיבשים בכל מקרה כמעט כל שיטה צודקת, לכן הם לא נספרים.)`;
+  const c = document.getElementById("verchart"), dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const pad = { l: 40, r: 16, t: 12, b: 34 }, L = V.leads, maxL = L[L.length - 1];
+  const xv = t => pad.l + t / maxL * (W - pad.l - pad.r), yv = p => H - pad.b - p / 100 * (H - pad.t - pad.b);
+  g.font = "11px system-ui"; g.fillStyle = "#667085"; g.strokeStyle = "#e4e7ec"; g.lineWidth = 1;
+  g.textAlign = "right";
+  for (let p = 0; p <= 100; p += 25) { g.beginPath(); g.moveTo(pad.l, yv(p)); g.lineTo(W - pad.r, yv(p)); g.stroke(); g.fillText(p + "%", pad.l - 6, yv(p) + 4); }
+  g.textAlign = "center";
+  L.forEach(t => { if (t % 10 === 0 || t === 5) g.fillText(String(t), xv(t), H - pad.b + 14); });
+  g.fillText("דקות קדימה", (pad.l + W - pad.r) / 2, H - 4);
+  const line = (arr, col, w) => {
+    g.strokeStyle = col; g.lineWidth = w; g.beginPath(); let started = false;
+    arr.forEach((v, i) => { if (v === null) return; const x = xv(L[i]), y = yv(v); started ? g.lineTo(x, y) : g.moveTo(x, y); started = true; });
+    g.stroke(); g.fillStyle = col;
+    arr.forEach((v, i) => { if (v !== null) { g.beginPath(); g.arc(xv(L[i]), yv(v), 3, 0, 7); g.fill(); } });
+  };
+  line(V.persistence, "#98a2b3", 2);
+  line(V.advection, "#1f78d1", 2.5);
+  // label the values at a few leads
+  g.font = "bold 11px system-ui";
+  [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {
+    const a = V.advection[i], p = V.persistence[i]; if (a === null) return;
+    g.fillStyle = "#1f78d1"; g.fillText(a.toFixed(0) + "%", xv(L[i]), yv(a) - 8);
+    if (p !== null) { g.fillStyle = "#667085"; g.fillText(p.toFixed(0) + "%", xv(L[i]), yv(p) + 16); }
+  });
+}
+window.addEventListener("load", () => { const t = setInterval(() => { if (META) { clearInterval(t); drawVerification(); } }, 200); });
+window.addEventListener("resize", () => META && drawVerification());
