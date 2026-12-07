@@ -169,7 +169,9 @@ function update() {
   document.getElementById("big").textContent = v.big;
   document.getElementById("detail").textContent = v.detail;
   const age = Math.round(now - last.time);
-  document.getElementById("sub").innerHTML = `<span class="note">מכ"ם מ־${hhmm(last.time)}` + (age > 25 ? ` <span class="stale">(לפני ${age} דקות – הנתונים לא עדכניים)</span>` : ` (לפני ${age} דקות)`) + "</span>";
+  document.getElementById("sub").innerHTML = `<button id="refresh" title="בדיקה אם יש נתוני מכ&quot;ם חדשים">🔄 רענון</button> ` +
+    (age > 12 ? `<a class="note" href="https://github.com/bambiker/hafugeshem/actions/workflows/pages.yml" target="_blank" rel="noopener" title="למנהלי האתר: Run workflow">עדכון ידני ב־GitHub</a> ` : "") +
+    `<span class="note">מכ"ם מ־${hhmm(last.time)}` + (age > 25 ? ` <span class="stale">(לפני ${age} דקות – הנתונים לא עדכניים)</span>` : ` (לפני ${age} דקות)`) + "</span>";
   const k = kmh(point.lat, point.lon);
   document.getElementById("motion").textContent = `הגשם כאן זז בכ־${k.spd.toFixed(0)} קמ"ש, מכיוון ${k.name} (${k.from.toFixed(0)}°).`;
   draw(obs, fc, now);
@@ -255,6 +257,14 @@ async function init() {
 }
 
 let arrowLayer = null, refreshing = false;
+document.addEventListener("click", async e => {
+  const b = e.target.closest("#refresh"); if (!b) return;
+  b.disabled = true; b.textContent = "⏳ בודק…";
+  const before = META.frames[META.frames.length - 1].time;
+  await refreshData();
+  const b2 = document.getElementById("refresh");      // update() redraws the line
+  if (b2 && META.frames[META.frames.length - 1].time === before) { b2.textContent = "✓ אין חדש"; setTimeout(update, 2500); }
+});
 async function refreshData() {
   if (refreshing || !META) return;
   refreshing = true;
@@ -312,7 +322,8 @@ function drawVerification() {
   const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
   const pick = key => !V ? [] : (V[verMetric] || (verMetric === "csi" ? { advection: V.advection, persistence: V.persistence } : {}))[key] || [];
   // with ECMWF data, all three lines are on the ECMWF grid points, so they are compared on the same places
-  const ecmMode = !!V && (pick("g_ecmwf") || []).some(v => v !== null);
+  // only when ECMWF covers most lead times; otherwise the lines would stop after a few points
+  const ecmMode = !!V && (pick("g_ecmwf") || []).filter(v => v !== null).length >= 8;
   document.getElementById("ecmlegend").hidden = !ecmMode;
   const adv = pick(ecmMode ? "g_advection" : "advection"), per = pick(ecmMode ? "g_persistence" : "persistence");
   const ecm = ecmMode ? pick("g_ecmwf") : [];
@@ -327,7 +338,7 @@ function drawVerification() {
              : verPeriod === "today" ? "היום" : `מ־${V.from.split("-").reverse().join("/")}`;
   info.innerHTML = `${when}: ${ecmMode ? V.nwp_forecasts : V.forecasts} תחזיות שנבדקו מול מה שהמכ"ם הראה אחר כך.<br>` +
     (ecmMode ? 'שלוש השיטות נבדקות על אותן נקודות: רשת של 25 ק"מ (כ־100 נקודות). ECMWF נותן סכום לכל שעה, אז "גשם" אצלו = לפחות 0.2 מ"מ באותה שעה.<br>'
-             : 'עוד אין לתקופה הזו השוואה ל־ECMWF (התחזית שלו נשמרת פעם בשעה, מהיום והלאה).<br>') +
+             : 'עוד אין לתקופה הזו מספיק השוואות ל־ECMWF: התחזית שלו נשמרת פעם בשעה, ותחזית נכנסת להשוואה רק אחרי שעברה השעה שהיא חוזה.<br>') +
     `<b>${METRIC_TEXT[verMetric][0]}</b> = ${METRIC_TEXT[verMetric][1]}`;
   const pad = { l: 40, r: 16, t: 12, b: 34 }, L = V.leads, maxL = L[L.length - 1];
   const xv = t => pad.l + t / maxL * (W - pad.l - pad.r), yv = p => H - pad.b - p / 100 * (H - pad.t - pad.b);
