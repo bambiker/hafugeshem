@@ -37,10 +37,10 @@
   .hero.dry { background:linear-gradient(135deg,#e7f6ed,#fff 70%); border-color:#b7dcc6; }
   .heroGrid { display:grid; grid-template-columns:minmax(260px,1fr) minmax(0,1.6fr); gap:18px; align-items:center; }
   @media (max-width: 860px) { .heroGrid { grid-template-columns:1fr; gap:8px; } }
-  #label { font-size:20px; font-weight:600; }
-  #big { font-size:46px; font-weight:800; line-height:1.1; margin:2px 0 4px; }
+  #label { font-size:18px; font-weight:600; }
+  #big { font-size:36px; font-weight:800; line-height:1.1; margin:0 0 2px; }
   .rain #big { color:#1865b3; } .dry #big { color:#237a47; }
-  #detail { font-size:16px; margin-bottom:6px; }
+  #detail { font-size:15px; margin-bottom:2px; }
   #sub { color:var(--muted); font-size:14px; margin-bottom:10px; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
   button { font:inherit; font-size:14px; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
@@ -60,7 +60,19 @@
   .btn { font-size:14px; padding:7px 12px; border-radius:8px; text-decoration:none; white-space:nowrap; font-weight:600; }
   .wa { background:#25d366; color:#fff; border:1px solid #25d366; }
   .wa:hover { background:#1ebe5b; }
-  @media (max-width: 560px) { header { flex-direction:column; } }
+  @media (max-width: 560px) {
+    header { flex-direction:column; gap:6px; padding:8px 12px 2px; }
+    h1 { font-size:19px; } header p { font-size:12.5px; margin-top:2px; }
+    header .row { width:100%; } header .row > * { flex:1; text-align:center; font-size:13px; padding:6px 8px; }
+    main { padding:6px 10px 12px; gap:10px; }
+    .hero { padding:10px 12px; }
+    #where { font-size:15px; } #locate { font-size:13px; padding:4px 10px; }
+    .heroGrid { gap:2px; }
+    #label { font-size:15px; display:inline; } #big { font-size:28px; display:inline; margin-inline-start:6px; }
+    #detail { font-size:14px; margin-top:2px; } #sub .note { font-size:12px; }
+    #chart { height:145px; }
+    .hero .legend { margin-top:2px; font-size:12px; gap:10px; }
+  }
   #ioshelp { position:fixed; inset:auto 12px 12px 12px; background:#1d2330; color:#fff; padding:14px 16px; border-radius:12px;
              font-size:15px; line-height:1.5; z-index:2000; box-shadow:0 6px 24px rgba(0,0,0,.25); }
   #ioshelp[hidden] { display:none; }
