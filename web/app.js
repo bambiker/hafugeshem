@@ -96,23 +96,29 @@ function kmh(lat, lon) {
   return { spd, from, name: names[Math.floor((from + 22.5) / 45) % 8] };
 }
 
+// returns { state: "rain" | "dry" | "none", label, big, detail, sentence (for sharing) }
 function verdict(fc, now) {
   const thr = META.rain_mm, wet = r => r >= thr;
   const future = fc.filter(p => p.t >= now - 2);
-  if (!future.length || future.every(p => isNaN(p.r))) return ["אין נתונים למקום הזה (מחוץ לכיסוי המכ\"ם)", ""];
+  if (!future.length || future.every(p => isNaN(p.r)))
+    return { state: "none", label: "אין נתונים למקום הזה", big: "", detail: "הוא מחוץ לכיסוי המכ\"ם", sentence: "אין נתוני מכ\"ם למקום הזה" };
   const inMin = p => Math.max(0, Math.round(p.t - now));
-  const cur = future[0];
-  if (wet(cur.r)) {
+  const minsText = m => m <= 1 ? "עוד רגע" : `בעוד ${m} דק'`;
+  if (wet(future[0].r)) {
     const stop = future.find(p => !wet(p.r));
-    if (!stop) return ["יורד גשם, ולא צפויה הפסקה בשעה וחצי הקרובות", ""];
+    if (!stop) return { state: "rain", label: "☔ יורד גשם", big: "בלי הפסקה", detail: "לא צפויה הפוגה בשעה וחצי הקרובות",
+                        sentence: "יורד גשם, ולא צפויה הפסקה בשעה וחצי הקרובות" };
     const back = future.find(p => p.t > stop.t && wet(p.r));
-    const dry = back ? back.t - stop.t : null;
-    return [`יורד גשם. צפוי להיפסק בעוד כ־${inMin(stop)} דקות (${hhmm(stop.t)})`,
-            back ? `הפוגה של כ־${dry} דקות, עד שהגשם חוזר בערך ב־${hhmm(back.t)}` : "ואחר כך יבש עד סוף הטווח"];
+    const detail = `בערך ב־${hhmm(stop.t)}. ` + (back ? `הפוגה של כ־${back.t - stop.t} דקות, ואז הגשם חוזר (${hhmm(back.t)})` : "ואחר כך יבש עד סוף הטווח");
+    return { state: "rain", label: "☔ יורד גשם. הוא ייפסק", big: minsText(inMin(stop)), detail,
+             sentence: `יורד גשם. צפוי להיפסק בעוד כ־${inMin(stop)} דקות (${hhmm(stop.t)})` + (back ? `, וחוזר בערך ב־${hhmm(back.t)}` : "") };
   }
   const next = future.find(p => wet(p.r));
-  if (!next) return ["יבש, ולא צפוי גשם בשעה וחצי הקרובות ☀️", ""];
-  return [`יבש עכשיו. גשם צפוי בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})`, "זה הזמן לצאת"];
+  if (!next) return { state: "dry", label: "☀️ יבש", big: "בלי גשם", detail: "לא צפוי גשם בשעה וחצי הקרובות",
+                      sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
+  return { state: "dry", label: "☀️ יבש עכשיו. הגשם יתחיל", big: minsText(inMin(next)),
+           detail: `בערך ב־${hhmm(next.t)}. ` + (inMin(next) >= 15 ? "זה הזמן לצאת" : "כדאי למהר או לחכות"),
+           sentence: `יבש עכשיו. גשם צפוי בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})` };
 }
 
 function draw(obs, fc, now) {
@@ -120,7 +126,7 @@ function draw(obs, fc, now) {
   const W = c.clientWidth, H = c.clientHeight;
   c.width = W * dpr; c.height = H * dpr;
   const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
-  const pts = [...obs.slice(0, -1).map(p => ({ ...p, past: true })), ...fc];
+  const pts = [...obs.map(p => ({ ...p, past: true })), ...fc.slice(1)];   // the latest frame is a measurement too
   const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
   const pad = { l: 34, r: 18, t: 8, b: 22 };
   const maxR = Math.max(2, ...pts.map(p => p.r || 0));
@@ -150,12 +156,15 @@ function draw(obs, fc, now) {
 function update() {
   const now = nowIsrael(), last = FRAMES[FRAMES.length - 1];
   const fc = forecast(point.lat, point.lon), obs = observed(point.lat, point.lon);
-  const [v1, v2] = verdict(fc, now);
+  const v = verdict(fc, now);
+  window.lastSentence = v.sentence;
   document.getElementById("where").textContent = point.name;
-  document.getElementById("verdict").textContent = v1;
+  document.getElementById("hero").className = "card hero " + v.state;
+  document.getElementById("label").textContent = v.label;
+  document.getElementById("big").textContent = v.big;
+  document.getElementById("detail").textContent = v.detail;
   const age = Math.round(now - last.time);
-  document.getElementById("sub").innerHTML = (v2 ? v2 + "<br>" : "") +
-    `מכ"ם מ־${hhmm(last.time)}` + (age > 25 ? ` <span class="stale">(לפני ${age} דקות – הנתונים לא עדכניים)</span>` : ` (לפני ${age} דקות)`);
+  document.getElementById("sub").innerHTML = `<span class="note">מכ"ם מ־${hhmm(last.time)}` + (age > 25 ? ` <span class="stale">(לפני ${age} דקות – הנתונים לא עדכניים)</span>` : ` (לפני ${age} דקות)`) + "</span>";
   const k = kmh(point.lat, point.lon);
   document.getElementById("motion").textContent = `הגשם כאן זז בכ־${k.spd.toFixed(0)} קמ"ש, מכיוון ${k.name} (${k.from.toFixed(0)}°).`;
   draw(obs, fc, now);
@@ -188,8 +197,7 @@ async function init() {
   map = L.map("map", { zoomControl: true }).setView([31.9, 34.95], 8);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
   overlay = L.imageOverlay(FRAMES[FRAMES.length - 1].url, [[S, W], [N, E]], { opacity: 0.75 }).addTo(map);
-  const arr = arrows().addTo(map);
-  L.control.layers(null, { "מכ\"ם": overlay, "חיצי תנועה": arr }, { collapsed: false }).addTo(map);
+  arrows().addTo(map);
   marker = L.marker([point.lat, point.lon]).addTo(map);
   map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
   const sl = document.getElementById("slider"); sl.max = FRAMES.length - 1;
@@ -209,11 +217,13 @@ async function init() {
   };
   showFrame(FRAMES.length - 1);
   update();
+  if (navigator.permissions && navigator.geolocation) navigator.permissions.query({ name: "geolocation" })
+    .then(st => { if (st.state === "granted") document.getElementById("locate").click(); }).catch(() => {});
   setInterval(update, 60000);
   window.addEventListener("resize", update);
 }
 
-init().catch(e => { document.getElementById("verdict").textContent = "שגיאה בטעינת הנתונים"; console.error(e); });
+init().catch(e => { document.getElementById("label").textContent = "שגיאה בטעינת הנתונים"; console.error(e); });
 
 // ---- install as an app (PWA) ----
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.error);
@@ -275,14 +285,14 @@ window.addEventListener("resize", () => META && drawVerification());
   const URL_ = "https://bambiker.github.io/hafugeshem/";
   const a = document.getElementById("whatsapp");
   const text = () => {
-    const v = document.getElementById("verdict").textContent;
-    const now = v && !v.startsWith("טוען") && !v.startsWith("שגיאה") ? `${point.name}: ${v}\n\n` : "";
+    const v = window.lastSentence;
+    const now = v && !point.name.startsWith("מאתר") ? `${point.name}: ${v}\n\n` : "";
     return `${now}☔ הפוגשם – מתי ייפסק הגשם? תחזית לחצי השעה הקרובה לפי תנועת הגשם במכ"ם.\nאפשר גם להתקין כאפליקציה:\n${URL_}`;
   };
   const refresh = () => { a.href = "https://wa.me/?text=" + encodeURIComponent(text()); };
   refresh();
   a.addEventListener("click", refresh);            // pick up the latest forecast just before opening
-  new MutationObserver(refresh).observe(document.getElementById("verdict"), { childList: true, characterData: true, subtree: true });
+  new MutationObserver(refresh).observe(document.getElementById("hero"), { childList: true, characterData: true, subtree: true });
 })();
 
 // ---- place name for a chosen point (OpenStreetMap Nominatim, in Hebrew) ----

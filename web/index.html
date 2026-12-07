@@ -31,14 +31,22 @@
   main { display:grid; grid-template-columns: minmax(0,1.3fr) minmax(320px,1fr); gap:14px; padding:10px 18px 18px; }
   @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
-  #map { height:min(70vh,620px); border-radius:12px; border:1px solid var(--line); }
-  #verdict { font-size:22px; font-weight:700; line-height:1.35; margin:4px 0 8px; }
+  #map { height:min(60vh,560px); border-radius:12px; border:1px solid var(--line); }
+  .hero { grid-column:1/-1; transition:background .3s; }
+  .hero.rain { background:linear-gradient(135deg,#e8f1fc,#fff 70%); border-color:#b9d4f3; }
+  .hero.dry { background:linear-gradient(135deg,#e7f6ed,#fff 70%); border-color:#b7dcc6; }
+  .heroGrid { display:grid; grid-template-columns:minmax(260px,1fr) minmax(0,1.6fr); gap:18px; align-items:center; }
+  @media (max-width: 860px) { .heroGrid { grid-template-columns:1fr; gap:8px; } }
+  #label { font-size:20px; font-weight:600; }
+  #big { font-size:46px; font-weight:800; line-height:1.1; margin:2px 0 4px; }
+  .rain #big { color:#1865b3; } .dry #big { color:#237a47; }
+  #detail { font-size:16px; margin-bottom:6px; }
   #sub { color:var(--muted); font-size:14px; margin-bottom:10px; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
   button { font:inherit; font-size:14px; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
   button:hover { background:#f2f4f7; }
   #where { font-weight:600; }
-  #chart { width:100%; height:190px; display:block; }
+  #chart { width:100%; height:170px; display:block; }
   .legend { display:flex; gap:14px; font-size:13px; color:var(--muted); margin-top:6px; flex-wrap:wrap; }
   .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-inline-end:4px; vertical-align:middle; }
   #frameinfo { font-size:13px; color:var(--muted); }
@@ -75,6 +83,29 @@
   <div><button id="ioshelp-close">הבנתי</button></div>
 </div>
 <main>
+  <section id="hero" class="card hero">
+    <div class="row" style="margin-bottom:4px">
+      <span id="where">תל אביב</span>
+      <button id="locate">📍 המיקום שלי</button>
+    </div>
+    <div class="heroGrid">
+      <div>
+        <div id="label">טוען נתוני מכ"ם…</div>
+        <div id="big"></div>
+        <div id="detail"></div>
+        <div id="sub"></div>
+      </div>
+      <div>
+        <canvas id="chart"></canvas>
+        <div class="legend">
+          <span><span class="sw" style="background:var(--past)"></span>נמדד</span>
+          <span><span class="sw" style="background:var(--rain)"></span>גשם צפוי</span>
+          <span><span class="sw" style="background:#b7dcc6"></span>יבש</span>
+          <span>מ"מ לשעה; קו מקווקו = סף גשם</span>
+        </div>
+      </div>
+    </div>
+  </section>
   <section>
     <div id="map"></div>
     <div class="row" style="margin-top:8px">
@@ -84,21 +115,9 @@
     </div>
   </section>
   <section class="card">
-    <div class="row">
-      <span id="where">תל אביב</span>
-      <button id="locate">📍 המיקום שלי</button>
-    </div>
-    <div id="verdict">טוען נתוני מכ"ם…</div>
-    <div id="sub"></div>
-    <canvas id="chart"></canvas>
-    <div class="legend">
-      <span><span class="sw" style="background:var(--past)"></span>נמדד (חצי השעה האחרונה)</span>
-      <span><span class="sw" style="background:var(--rain)"></span>תחזית</span>
-      <span>קו מקווקו: סף גשם (0.2 מ"מ/שעה)</span>
-    </div>
-    <div id="motion" class="note"></div>
-    <div class="note">
-      לחצו על המפה כדי לבחור מקום. החיצים מראים לאן הגשם יגיע תוך 30 דקות: חץ שחור חושב מגשם שנראה באזור, חץ אפור הוערך לפי האזורים הקרובים.<br>
+    <div id="motion" style="font-weight:600;margin-bottom:6px"></div>
+    <div class="note" style="margin-top:0">
+      לחצו על המפה כדי לבחור מקום אחר. החיצים מראים לאן הגשם יגיע תוך 30 דקות: חץ שחור חושב מגשם שנראה באזור, חץ אפור הוערך לפי האזורים הקרובים.<br>
       השיטה מזיזה את הגשם לפי התנועה שלו ולא צופה היווצרות או התפרקות של עננים, ולכן היא טובה בעיקר ל־15–30 הדקות הקרובות. טפטוף חלש מאוד לא תמיד נראה במכ"ם.<br>
       מקור הנתונים: <a href="https://ims.gov.il/he/RadarSatellite" target="_blank" rel="noopener">מכ"ם השירות המטאורולוגי</a>. הנתונים מתעדכנים בערך כל 10 דקות.
       קוד: <a href="https://github.com/bambiker/hafugeshem" target="_blank" rel="noopener">GitHub</a>.
