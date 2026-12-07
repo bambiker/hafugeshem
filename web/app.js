@@ -269,3 +269,18 @@ function drawVerification() {
 }
 window.addEventListener("load", () => { const t = setInterval(() => { if (META) { clearInterval(t); drawVerification(); } }, 200); });
 window.addEventListener("resize", () => META && drawVerification());
+
+// ---- share the app on WhatsApp ----
+(() => {
+  const URL_ = "https://bambiker.github.io/hafugeshem/";
+  const a = document.getElementById("whatsapp");
+  const text = () => {
+    const v = document.getElementById("verdict").textContent;
+    const now = v && !v.startsWith("טוען") && !v.startsWith("שגיאה") ? `${point.name}: ${v}\n\n` : "";
+    return `${now}☔ הפוגשם – מתי ייפסק הגשם? תחזית לחצי השעה הקרובה לפי תנועת הגשם במכ"ם.\nאפשר גם להתקין כאפליקציה:\n${URL_}`;
+  };
+  const refresh = () => { a.href = "https://wa.me/?text=" + encodeURIComponent(text()); };
+  refresh();
+  a.addEventListener("click", refresh);            // pick up the latest forecast just before opening
+  new MutationObserver(refresh).observe(document.getElementById("verdict"), { childList: true, characterData: true, subtree: true });
+})();

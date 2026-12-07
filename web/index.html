@@ -6,6 +6,14 @@
 <title>הפוגשם – מתי ייפסק הגשם?</title>
 <meta name="description" content="תחזית לטווח הקצר: מתי ייפסק הגשם ומתי יתחיל, לפי תנועת העננים במכ&quot;ם של השירות המטאורולוגי.">
 <link rel="manifest" href="manifest.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bambiker.github.io/hafugeshem/">
+<meta property="og:title" content="הפוגשם – מתי ייפסק הגשם?">
+<meta property="og:description" content="תחזית לחצי השעה הקרובה לפי תנועת הגשם במכ&quot;ם: מתי ייפסק, מתי יתחיל, ומתי נעים לצאת.">
+<meta property="og:image" content="https://bambiker.github.io/hafugeshem/icon-512.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:locale" content="he_IL">
 <meta name="theme-color" content="#1f78d1">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -41,6 +49,10 @@
   #install { background:#1f78d1; color:#fff; border-color:#1f78d1; font-weight:600; white-space:nowrap; }
   #install:hover { background:#1865b3; }
   #install[hidden] { display:none; }
+  .btn { font-size:14px; padding:7px 12px; border-radius:8px; text-decoration:none; white-space:nowrap; font-weight:600; }
+  .wa { background:#25d366; color:#fff; border:1px solid #25d366; }
+  .wa:hover { background:#1ebe5b; }
+  @media (max-width: 560px) { header { flex-direction:column; } }
   #ioshelp { position:fixed; inset:auto 12px 12px 12px; background:#1d2330; color:#fff; padding:14px 16px; border-radius:12px;
              font-size:15px; line-height:1.5; z-index:2000; box-shadow:0 6px 24px rgba(0,0,0,.25); }
   #ioshelp[hidden] { display:none; }
@@ -53,7 +65,10 @@
     <h1>הפוגשם ☔</h1>
     <p>מתי ייפסק הגשם? לפי תנועת הגשם במכ"ם של השירות המטאורולוגי, ל־90 הדקות הקרובות.</p>
   </div>
-  <button id="install" hidden>📲 התקנה כאפליקציה</button>
+  <div class="row" style="margin:0;flex-wrap:nowrap">
+    <a id="whatsapp" class="btn wa" target="_blank" rel="noopener">💬 שליחה לחברים בווטסאפ</a>
+    <button id="install" hidden>📲 התקנה כאפליקציה</button>
+  </div>
 </header>
 <div id="ioshelp" hidden>
   כדי להתקין באייפון: לוחצים על כפתור השיתוף <b>⎙</b> בתחתית Safari, ובוחרים <b>"הוספה למסך הבית"</b>.
