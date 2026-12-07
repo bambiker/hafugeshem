@@ -29,6 +29,13 @@ stats_dir = sys.argv[2] if len(sys.argv) > 2 else None
 here = os.path.dirname(os.path.abspath(__file__))
 shutil.rmtree(out, ignore_errors=True)
 shutil.copytree(os.path.join(here, "web"), out)
+# cache busting: GitHub Pages lets browsers keep files for 10 minutes, so a new index.html could run an old app.js
+import hashlib
+_ver = hashlib.sha1(open(os.path.join(out, "app.js"), "rb").read()).hexdigest()[:10]
+_idx = os.path.join(out, "index.html")
+_html = open(_idx).read().replace('src="app.js"', f'src="app.js?v={_ver}"')
+with open(_idx, "w") as fh:
+    fh.write(_html)
 os.makedirs(os.path.join(out, "data"))
 now_il = datetime.now(IL).replace(tzinfo=None)
 built_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

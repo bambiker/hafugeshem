@@ -282,7 +282,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 })();
 
 // ---- verification: success rate by lead time, forecast vs persistence ----
-let verPeriod = "recent", verMetric = "csi", verVs = "per";
+let verPeriod = "recent", verMetric = "csi";
 const METRIC_TEXT = {
   csi: ["הצלחה", 'מתוך המקומות שבהם ירד גשם או שחזינו גשם, בכמה צדקנו. סופר גם פספוסים וגם אזעקות שווא. (מקומות שיבשים בכל מקרה לא נספרים: שם כמעט כל שיטה צודקת.)'],
   pod: ["גשם שתפסנו", "מכל הגשם שירד בפועל, כמה חזינו מראש. 100% = אף פעם לא אמרנו \"יבש\" כשירד גשם (בלי פספוסים)."],
@@ -298,20 +298,21 @@ function drawVerification() {
   const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
   const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
   const pick = key => !V ? [] : (V[verMetric] || (verMetric === "csi" ? { advection: V.advection, persistence: V.persistence } : {}))[key] || [];
-  const ecmMode = verVs === "ecmwf";
+  // with ECMWF data, all three lines are on the ECMWF grid points, so they are compared on the same places
+  const ecmMode = !!V && (pick("g_ecmwf") || []).some(v => v !== null);
   document.getElementById("ecmlegend").hidden = !ecmMode;
   const adv = pick(ecmMode ? "g_advection" : "advection"), per = pick(ecmMode ? "g_persistence" : "persistence");
   const ecm = ecmMode ? pick("g_ecmwf") : [];
   if (!V || !adv.some(v => v !== null)) {
-    info.textContent = ecmMode ? "עוד אין השוואה ל־ECMWF בתקופה הזו. התחזית שלהם נשמרת פעם בשעה, וההשוואה מצטברת מהיום והלאה."
-      : verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם באזור המכ\"ם (או שהמכ\"ם כבוי), אז אין מה לבדוק."
+    info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם באזור המכ\"ם (או שהמכ\"ם כבוי), אז אין מה לבדוק."
       : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. התוצאות נשמרות מהיום והלאה, כל עוד המכ\"ם פעיל.";
     return;
   }
   const when = verPeriod === "recent" ? `נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}`
              : verPeriod === "today" ? "היום" : `מ־${V.from.split("-").reverse().join("/")}`;
   info.innerHTML = `${when}: ${ecmMode ? V.nwp_forecasts : V.forecasts} תחזיות שנבדקו מול מה שהמכ"ם הראה אחר כך.<br>` +
-    (ecmMode ? 'ההשוואה ל־ECMWF נעשית ברשת של 25 ק"מ (כ־100 נקודות), ובכל השיטות על אותן נקודות. ECMWF נותן סכום לכל שעה, אז "גשם" אצלו = לפחות 0.2 מ"מ באותה שעה.<br>' : "") +
+    (ecmMode ? 'שלוש השיטות נבדקות על אותן נקודות: רשת של 25 ק"מ (כ־100 נקודות). ECMWF נותן סכום לכל שעה, אז "גשם" אצלו = לפחות 0.2 מ"מ באותה שעה.<br>'
+             : 'עוד אין לתקופה הזו השוואה ל־ECMWF (התחזית שלו נשמרת פעם בשעה, מהיום והלאה).<br>') +
     `<b>${METRIC_TEXT[verMetric][0]}</b> = ${METRIC_TEXT[verMetric][1]}`;
   const pad = { l: 40, r: 16, t: 12, b: 34 }, L = V.leads, maxL = L[L.length - 1];
   const xv = t => pad.l + t / maxL * (W - pad.l - pad.r), yv = p => H - pad.b - p / 100 * (H - pad.t - pad.b);
@@ -327,21 +328,21 @@ function drawVerification() {
     g.stroke(); g.fillStyle = col;
     arr.forEach((v, i) => { if (v !== null) { g.beginPath(); g.arc(xv(L[i]), yv(v), 3, 0, 7); g.fill(); } });
   };
-  line(per, ecmMode ? "#c9ced6" : "#98a2b3", 2);
+  line(per, "#98a2b3", 2);
   if (ecmMode) line(ecm, "#e8710a", 2.5);
   line(adv, "#1f78d1", 2.5);
   g.font = "bold 11px system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {
-    const a = adv[i], p = ecmMode ? ecm[i] : per[i]; if (a == null) return;
+    const a = adv[i], p = ecmMode ? ecm[i] : per[i]; if (a == null) return;   // label ours and the strongest rival
     const aAbove = p == null || a >= p;
     g.fillStyle = "#1f78d1"; g.fillText(a.toFixed(0) + "%", xv(L[i]), yv(a) + (aAbove ? -8 : 16));
     if (p != null) { g.fillStyle = ecmMode ? "#e8710a" : "#667085"; g.fillText(p.toFixed(0) + "%", xv(L[i]), yv(p) + (aAbove ? 16 : -8)); }
   });
 }
-["verperiod", "vermetric", "vervs"].forEach(id => document.getElementById(id).addEventListener("click", e => {
+["verperiod", "vermetric"].forEach(id => document.getElementById(id).addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   document.querySelectorAll(`#${id} button`).forEach(x => x.classList.toggle("on", x === b));
-  if (id === "verperiod") verPeriod = b.dataset.v; else if (id === "vermetric") verMetric = b.dataset.v; else verVs = b.dataset.v;
+  if (id === "verperiod") verPeriod = b.dataset.v; else verMetric = b.dataset.v;
   if (META) drawVerification();
 }));
 window.addEventListener("load", () => { const t = setInterval(() => { if (META) { clearInterval(t); drawVerification(); } }, 200); });
