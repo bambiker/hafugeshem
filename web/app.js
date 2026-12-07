@@ -190,8 +190,23 @@ function arrows() {
   return layer;
 }
 
+function radarOff() {
+  const last = META.radar_last ? ` (התמונה האחרונה: ${META.radar_last.slice(8, 10)}/${META.radar_last.slice(5, 7)} ${META.radar_last.slice(11, 16)})` : "";
+  document.getElementById("hero").className = "card hero dry";
+  document.getElementById("label").textContent = "☀️ מכ\"ם הגשם כבוי עכשיו";
+  document.getElementById("big").textContent = "";
+  document.getElementById("detail").textContent = "השירות המטאורולוגי מפעיל אותו רק בעונת הגשמים. בקיץ כמעט אין גשם בארץ, ואין מה לחזות." + last;
+  document.getElementById("chart").style.display = "none";
+  document.querySelector(".hero .legend").style.display = "none";
+  document.getElementById("motion").textContent = "";
+  map = L.map("map").setView([31.9, 34.95], 8);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
+  window.lastSentence = null;
+}
+
 async function init() {
   META = await (await fetch("data/nowcast.json", { cache: "no-store" })).json();
+  if (META.radar_active === false) { radarOff(); return; }
   FRAMES = await Promise.all(META.frames.map(loadFrame));
   const { N, S, E, W } = META.bounds;
   map = L.map("map", { zoomControl: true }).setView([31.9, 34.95], 8);
@@ -267,15 +282,32 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 })();
 
 // ---- verification: success rate by lead time, forecast vs persistence ----
+let verPeriod = "recent", verMetric = "csi";
+const METRIC_TEXT = {
+  csi: ["הצלחה", 'מתוך המקומות שבהם ירד גשם או שחזינו גשם, בכמה צדקנו. סופר גם פספוסים וגם אזעקות שווא. (מקומות שיבשים בכל מקרה לא נספרים: שם כמעט כל שיטה צודקת.)'],
+  pod: ["גשם שתפסנו", "מכל הגשם שירד בפועל, כמה חזינו מראש. 100% = אף פעם לא אמרנו \"יבש\" כשירד גשם (בלי פספוסים)."],
+  far: ["אזעקות שווא", "מכל הפעמים שאמרנו \"יירד גשם\", בכמה הוא לא ירד. כאן נמוך = טוב."],
+};
+function verData() {
+  if (verPeriod === "recent") return META.verification;
+  return META.stats && META.stats[verPeriod];
+}
 function drawVerification() {
-  const V = META.verification; if (!V) return;
-  const info = document.getElementById("verinfo");
-  if (!V.advection.some(v => v !== null)) { info.textContent = "בשעתיים האחרונות כמעט לא ירד גשם באזור המכ\"ם, אז אין מה לבדוק."; return; }
-  info.innerHTML = `בדיקה על נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}: מכל תמונה בעבר "חזינו" קדימה והשווינו למה שהמכ"ם הראה בפועל.<br>` +
-    `אחוז הצלחה = מתוך המקומות שבהם ירד גשם או שחזינו גשם, בכמה צדקנו. (במקומות שיבשים בכל מקרה כמעט כל שיטה צודקת, לכן הם לא נספרים.)`;
+  const V = verData(), info = document.getElementById("verinfo");
   const c = document.getElementById("verchart"), dpr = window.devicePixelRatio || 1;
   const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
   const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const pick = key => !V ? [] : verMetric === "csi" ? V[key] : (V[verMetric] || {})[key] || [];
+  const adv = pick("advection"), per = pick("persistence");
+  if (!V || !adv.some(v => v !== null)) {
+    info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם באזור המכ\"ם (או שהמכ\"ם כבוי), אז אין מה לבדוק."
+                                              : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. התוצאות נשמרות מהיום והלאה, כל עוד המכ\"ם פעיל.";
+    return;
+  }
+  const when = verPeriod === "recent" ? `נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}`
+             : verPeriod === "today" ? "היום" : `מ־${V.from.split("-").reverse().join("/")}`;
+  info.innerHTML = `${when}: ${V.forecasts} תחזיות שנבדקו מול מה שהמכ"ם הראה אחר כך.<br>` +
+    `<b>${METRIC_TEXT[verMetric][0]}</b> = ${METRIC_TEXT[verMetric][1]}`;
   const pad = { l: 40, r: 16, t: 12, b: 34 }, L = V.leads, maxL = L[L.length - 1];
   const xv = t => pad.l + t / maxL * (W - pad.l - pad.r), yv = p => H - pad.b - p / 100 * (H - pad.t - pad.b);
   g.font = "11px system-ui"; g.fillStyle = "#667085"; g.strokeStyle = "#e4e7ec"; g.lineWidth = 1;
@@ -290,16 +322,22 @@ function drawVerification() {
     g.stroke(); g.fillStyle = col;
     arr.forEach((v, i) => { if (v !== null) { g.beginPath(); g.arc(xv(L[i]), yv(v), 3, 0, 7); g.fill(); } });
   };
-  line(V.persistence, "#98a2b3", 2);
-  line(V.advection, "#1f78d1", 2.5);
-  // label the values at a few leads
+  line(per, "#98a2b3", 2);
+  line(adv, "#1f78d1", 2.5);
   g.font = "bold 11px system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {
-    const a = V.advection[i], p = V.persistence[i]; if (a === null) return;
-    g.fillStyle = "#1f78d1"; g.fillText(a.toFixed(0) + "%", xv(L[i]), yv(a) - 8);
-    if (p !== null) { g.fillStyle = "#667085"; g.fillText(p.toFixed(0) + "%", xv(L[i]), yv(p) + 16); }
+    const a = adv[i], p = per[i]; if (a == null) return;
+    const aAbove = p == null || a >= p;
+    g.fillStyle = "#1f78d1"; g.fillText(a.toFixed(0) + "%", xv(L[i]), yv(a) + (aAbove ? -8 : 16));
+    if (p != null) { g.fillStyle = "#667085"; g.fillText(p.toFixed(0) + "%", xv(L[i]), yv(p) + (aAbove ? 16 : -8)); }
   });
 }
+["verperiod", "vermetric"].forEach(id => document.getElementById(id).addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  document.querySelectorAll(`#${id} button`).forEach(x => x.classList.toggle("on", x === b));
+  if (id === "verperiod") verPeriod = b.dataset.v; else verMetric = b.dataset.v;
+  if (META) drawVerification();
+}));
 window.addEventListener("load", () => { const t = setInterval(() => { if (META) { clearInterval(t); drawVerification(); } }, 200); });
 window.addEventListener("resize", () => META && drawVerification());
 

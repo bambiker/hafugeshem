@@ -57,6 +57,10 @@
   #install { background:#1f78d1; color:#fff; border-color:#1f78d1; font-weight:600; white-space:nowrap; }
   #install:hover { background:#1865b3; }
   #install[hidden] { display:none; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; border-inline-start:1px solid var(--line); padding:5px 10px; font-size:13px; }
+  .seg button:first-child { border-inline-start:0; }
+  .seg button.on { background:#1f78d1; color:#fff; }
   .btn { font-size:14px; padding:7px 12px; border-radius:8px; text-decoration:none; white-space:nowrap; font-weight:600; }
   .wa { background:#25d366; color:#fff; border:1px solid #25d366; }
   .wa:hover { background:#1ebe5b; }
@@ -137,6 +141,14 @@
   </section>
   <section class="card" style="grid-column:1/-1">
     <h2 style="margin:0 0 4px;font-size:18px">כמה התחזית צודקת?</h2>
+    <div class="row" style="margin:6px 0 4px">
+      <span class="seg" id="verperiod">
+        <button data-v="recent" class="on">שעתיים אחרונות</button><button data-v="today">היום</button><button data-v="week">7 ימים</button><button data-v="all">מאז ההתחלה</button>
+      </span>
+      <span class="seg" id="vermetric">
+        <button data-v="csi" class="on">הצלחה</button><button data-v="pod">גשם שתפסנו</button><button data-v="far">אזעקות שווא</button>
+      </span>
+    </div>
     <div id="verinfo" class="note" style="margin:0 0 8px"></div>
     <canvas id="verchart" style="width:100%;height:240px;display:block"></canvas>
     <div class="legend">

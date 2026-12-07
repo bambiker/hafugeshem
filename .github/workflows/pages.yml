@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # to save the verification results on the `stats` branch
   pages: write
   id-token: write
 
@@ -25,7 +25,25 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python build.py _site
+      - name: Get the stats branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}"
+          if git ls-remote --exit-code --heads "$url" stats >/dev/null; then
+            git clone --quiet --depth 1 --branch stats "$url" statsdir
+          else
+            mkdir statsdir && cd statsdir && git init --quiet -b stats && git remote add origin "$url"
+          fi
+      - run: python build.py _site statsdir
+      - name: Save the verification results
+        run: |
+          cd statsdir
+          git add -A
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Verification results"
+          git push --quiet origin stats
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
