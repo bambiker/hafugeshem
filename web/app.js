@@ -368,7 +368,7 @@ window.addEventListener("resize", () => META && drawVerification());
   const text = () => {
     const v = window.lastSentence;
     const now = v && !point.name.startsWith("מאתר") ? `${point.name}: ${v}\n\n` : "";
-    return `${now}☔ הפוגשם – מתי ייפסק הגשם? תחזית לחצי השעה הקרובה לפי תנועת הגשם במכ"ם.\nאפשר גם להתקין כאפליקציה:\n${URL_}`;
+    return `${now}☔ הפוגשם – מתי תהיה הפוגה בגשם? תחזית לחצי השעה הקרובה לפי תנועת הגשם במכ"ם.\nאפשר גם להתקין כאפליקציה:\n${URL_}`;
   };
   const refresh = () => { a.href = "https://wa.me/?text=" + encodeURIComponent(text()); };
   refresh();
