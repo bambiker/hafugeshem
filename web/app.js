@@ -191,7 +191,7 @@ async function init() {
   const arr = arrows().addTo(map);
   L.control.layers(null, { "מכ\"ם": overlay, "חיצי תנועה": arr }, { collapsed: false }).addTo(map);
   marker = L.marker([point.lat, point.lon]).addTo(map);
-  map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: `${e.latlng.lat.toFixed(3)}, ${e.latlng.lng.toFixed(3)}` }; update(); });
+  map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
   const sl = document.getElementById("slider"); sl.max = FRAMES.length - 1;
   sl.oninput = () => showFrame(+sl.value);
   document.getElementById("play").onclick = () => {
@@ -204,7 +204,7 @@ async function init() {
     if (!navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition(p => {
       point = { lat: p.coords.latitude, lon: p.coords.longitude, name: "המיקום שלי" };
-      map.setView([point.lat, point.lon], 10); update();
+      map.setView([point.lat, point.lon], 10); update(); nameThePoint(point);
     }, () => alert("לא הצלחתי לקבל מיקום"));
   };
   showFrame(FRAMES.length - 1);
@@ -284,3 +284,29 @@ window.addEventListener("resize", () => META && drawVerification());
   a.addEventListener("click", refresh);            // pick up the latest forecast just before opening
   new MutationObserver(refresh).observe(document.getElementById("verdict"), { childList: true, characterData: true, subtree: true });
 })();
+
+// ---- place name for a chosen point (OpenStreetMap Nominatim, in Hebrew) ----
+const placeCache = new Map();
+async function placeName(lat, lon) {
+  const key = lat.toFixed(3) + "," + lon.toFixed(3);
+  if (placeCache.has(key)) return placeCache.get(key);
+  const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=16&accept-language=he&lat=${lat}&lon=${lon}`;
+  const j = await (await fetch(url)).json();
+  const a = j.address || {};
+  const town = a.city || a.town || a.village || a.hamlet || a.municipality || a.county;
+  const part = a.suburb || a.neighbourhood || a.quarter || a.city_district;
+  let name = town ? (part && part !== town ? `${part}, ${town}` : town)
+                  : (a.state || (j.name) || (a.country ? `ליד ${a.country}` : null));
+  if (!name) name = "בים";   // Nominatim has no address over the sea
+  placeCache.set(key, name);
+  return name;
+}
+async function nameThePoint(p) {
+  const fallback = `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;
+  let name;
+  try { name = await placeName(p.lat, p.lon); } catch (e) { name = null; }
+  if (point !== p) return;                 // the user already picked another point
+  if (p.name === "המיקום שלי") p.name = name ? `המיקום שלי (${name})` : p.name;
+  else p.name = name || fallback;
+  update();
+}
