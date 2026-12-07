@@ -180,12 +180,20 @@ function showFrame(i) {
 }
 
 function arrows() {
+  // arrow = where the rain moves in 30 minutes; shaft from the tile centre, filled triangular head at the tip
   const { cy, cx, u, v, measured } = META.motion, layer = L.layerGroup();
   cy.forEach((y, i) => cx.forEach((x, j) => {
-    const a = toLatLon(x, y), b = toLatLon(x + u[i][j] * 30, y + v[i][j] * 30);
-    const col = measured[i][j] ? "#111" : "#9aa1ab";
-    L.polyline([a, b], { color: col, weight: 2, opacity: 0.8, interactive: false }).addTo(layer);
-    L.circleMarker(b, { radius: 2.5, color: col, fillOpacity: 1, weight: 1, interactive: false }).addTo(layer);
+    const dx = u[i][j] * 30, dy = v[i][j] * 30, len = Math.hypot(dx, dy);
+    const col = measured[i][j] ? "#111" : "#9aa1ab", op = measured[i][j] ? 0.85 : 0.7;
+    if (len < 3) {   // (almost) not moving
+      L.circleMarker(toLatLon(x, y), { radius: 2, color: col, fillOpacity: op, weight: 1, interactive: false }).addTo(layer);
+      return;
+    }
+    const ux = dx / len, uy = dy / len, head = Math.min(9, len * 0.4), half = head * 0.55;
+    const tipX = x + dx, tipY = y + dy, baseX = tipX - ux * head, baseY = tipY - uy * head;
+    L.polyline([toLatLon(x, y), toLatLon(baseX, baseY)], { color: col, weight: 2.5, opacity: op, interactive: false }).addTo(layer);
+    L.polygon([toLatLon(tipX, tipY), toLatLon(baseX - uy * half, baseY + ux * half), toLatLon(baseX + uy * half, baseY - ux * half)],
+      { color: col, weight: 1, fillColor: col, fillOpacity: op, opacity: op, interactive: false }).addTo(layer);
   }));
   return layer;
 }
