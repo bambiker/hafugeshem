@@ -1,0 +1,216 @@
+// הפוגשם: point nowcast in the browser from the published radar frames and motion field.
+const HORIZON = 90;          // minutes ahead
+const RADIUS = 2;            // px around the point (~1.2 km)
+const TEL_AVIV = [32.0853, 34.7818];
+
+let META, FRAMES = [], point = { lat: TEL_AVIV[0], lon: TEL_AVIV[1], name: "תל אביב" };
+let map, overlay, marker, frameIdx = 0, playTimer = null;
+
+const mercY = lat => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI / 180) / 2));
+function toPx(lat, lon) {
+  const { N, S, E, W } = META.bounds, [w, h] = META.size;
+  return [(lon - W) / (E - W) * w, (mercY(N) - mercY(lat)) / (mercY(N) - mercY(S)) * h];
+}
+function toLatLon(x, y) {
+  const { N, S, E, W } = META.bounds, [w, h] = META.size;
+  const my = mercY(N) - y / h * (mercY(N) - mercY(S));
+  return [(2 * Math.atan(Math.exp(my)) - Math.PI / 2) * 180 / Math.PI, W + x / w * (E - W)];
+}
+
+// "YYYY-MM-DDTHH:MM:00" (Israel local time) <-> minutes on a naive clock
+const parseLocal = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10), +s.slice(11, 13), +s.slice(14, 16)) / 60000;
+const hhmm = mins => { const d = new Date(mins * 60000); return String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0"); };
+function nowIsrael() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return parseLocal(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00`);
+}
+
+async function loadFrame(f) {
+  const img = new Image();
+  img.src = f.file;
+  await img.decode();
+  const c = document.createElement("canvas");
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext("2d");
+  g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, c.width, c.height).data;
+  const mm = new Float32Array(c.width * c.height);
+  for (let i = 0; i < mm.length; i++) { const l = px[i * 4]; mm[i] = l ? META.levels_mm[l - 1] : 0; }
+  return { time: parseLocal(f.time), mm, url: colorize(px, c.width, c.height) };
+}
+
+function colorize(px, w, h) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d"), out = g.createImageData(w, h);
+  const rgb = META.levels_mm.map(v => { const s = META.colors[String(v)] || META.colors[v.toFixed(1)]; return [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)); });
+  for (let i = 0; i < w * h; i++) {
+    const l = px[i * 4]; if (!l) continue;
+    const [r, gg, b] = rgb[l - 1];
+    out.data[i * 4] = r; out.data[i * 4 + 1] = gg; out.data[i * 4 + 2] = b; out.data[i * 4 + 3] = 200;
+  }
+  g.putImageData(out, 0, 0);
+  return c.toDataURL();
+}
+
+function motionAt(x, y) {
+  const { cy, cx, stride, u, v } = META.motion;
+  const fy = Math.min(Math.max((y - cy[0]) / stride, 0), cy.length - 1.0001);
+  const fx = Math.min(Math.max((x - cx[0]) / stride, 0), cx.length - 1.0001);
+  const i = Math.floor(fy), j = Math.floor(fx), ay = fy - i, ax = fx - j;
+  const bl = A => A[i][j] * (1 - ay) * (1 - ax) + A[i + 1][j] * ay * (1 - ax) + A[i][j + 1] * (1 - ay) * ax + A[i + 1][j + 1] * ay * ax;
+  return [bl(u), bl(v)];
+}
+
+function rainAt(frame, x, y) {
+  const [w, h] = META.size, xi = Math.round(x), yi = Math.round(y);
+  if (xi < RADIUS || yi < RADIUS || xi >= w - RADIUS || yi >= h - RADIUS) return NaN;
+  let s = 0, n = 0;
+  for (let dy = -RADIUS; dy <= RADIUS; dy++) for (let dx = -RADIUS; dx <= RADIUS; dx++) { s += frame.mm[(yi + dy) * w + xi + dx]; n++; }
+  return s / n;
+}
+
+function forecast(lat, lon) {
+  const last = FRAMES[FRAMES.length - 1];
+  let [x, y] = toPx(lat, lon);
+  const out = [];
+  for (let m = 0; m <= HORIZON; m++) {
+    if (m % 5 === 0) out.push({ t: last.time + m, r: rainAt(last, x, y) });
+    const [vx, vy] = motionAt(x, y);   // backward trajectory, one minute per step
+    x -= vx; y -= vy;
+  }
+  return out;
+}
+
+function observed(lat, lon) {
+  const [x, y] = toPx(lat, lon);
+  return FRAMES.map(f => ({ t: f.time, r: rainAt(f, x, y) }));
+}
+
+function kmh(lat, lon) {
+  const [x, y] = toPx(lat, lon), [vx, vy] = motionAt(x, y), { N, S, E, W } = META.bounds, [w, h] = META.size;
+  const kx = (E - W) / w * 111.32 * Math.cos(lat * Math.PI / 180), ky = (N - S) / h * 110.57;
+  const spd = Math.hypot(vx * kx, vy * ky) * 60;
+  const from = (Math.atan2(-vx * kx, vy * ky) * 180 / Math.PI + 360) % 360;
+  const names = ["צפון", "צפון־מזרח", "מזרח", "דרום־מזרח", "דרום", "דרום־מערב", "מערב", "צפון־מערב"];
+  return { spd, from, name: names[Math.floor((from + 22.5) / 45) % 8] };
+}
+
+function verdict(fc, now) {
+  const thr = META.rain_mm, wet = r => r >= thr;
+  const future = fc.filter(p => p.t >= now - 2);
+  if (!future.length || future.every(p => isNaN(p.r))) return ["אין נתונים למקום הזה (מחוץ לכיסוי המכ\"ם)", ""];
+  const inMin = p => Math.max(0, Math.round(p.t - now));
+  const cur = future[0];
+  if (wet(cur.r)) {
+    const stop = future.find(p => !wet(p.r));
+    if (!stop) return ["יורד גשם, ולא צפויה הפסקה בשעה וחצי הקרובות", ""];
+    const back = future.find(p => p.t > stop.t && wet(p.r));
+    const dry = back ? back.t - stop.t : null;
+    return [`יורד גשם. צפוי להיפסק בעוד כ־${inMin(stop)} דקות (${hhmm(stop.t)})`,
+            back ? `הפוגה של כ־${dry} דקות, עד שהגשם חוזר בערך ב־${hhmm(back.t)}` : "ואחר כך יבש עד סוף הטווח"];
+  }
+  const next = future.find(p => wet(p.r));
+  if (!next) return ["יבש, ולא צפוי גשם בשעה וחצי הקרובות ☀️", ""];
+  return [`יבש עכשיו. גשם צפוי בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})`, "זה הזמן לצאת"];
+}
+
+function draw(obs, fc, now) {
+  const c = document.getElementById("chart"), dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const pts = [...obs.slice(0, -1).map(p => ({ ...p, past: true })), ...fc];
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+  const pad = { l: 34, r: 18, t: 8, b: 22 };
+  const maxR = Math.max(2, ...pts.map(p => p.r || 0));
+  const yv = r => H - pad.b - Math.log1p(r) / Math.log1p(maxR) * (H - pad.t - pad.b);
+  // x runs right-to-left for Hebrew readers? keep time left-to-right like a clock axis
+  const xv = t => pad.l + (t - t0) / (t1 - t0) * (W - pad.l - pad.r);
+  const bw = Math.max(3, (W - pad.l - pad.r) / pts.length - 2);
+  g.font = "11px system-ui"; g.fillStyle = "#667085"; g.textAlign = "center";
+  pts.forEach((p, i) => {
+    if (!isNaN(p.r)) {
+      g.fillStyle = p.past ? "#98a2b3" : (p.r >= META.rain_mm ? "#1f78d1" : "#b7dcc6");
+      const top = yv(Math.max(p.r, 0.03));
+      g.fillRect(xv(p.t) - bw / 2, top, bw, H - pad.b - top);
+    }
+    if (i % 3 === 0) { g.fillStyle = "#667085"; g.fillText(hhmm(p.t), xv(p.t), H - 6); }
+  });
+  g.strokeStyle = "#1d2330"; g.setLineDash([4, 3]); g.beginPath();
+  g.moveTo(pad.l, yv(META.rain_mm)); g.lineTo(W - pad.r, yv(META.rain_mm)); g.stroke(); g.setLineDash([]);
+  if (now >= t0 && now <= t1) {
+    g.strokeStyle = "#d92d20"; g.beginPath(); g.moveTo(xv(now), pad.t); g.lineTo(xv(now), H - pad.b); g.stroke();
+    g.fillStyle = "#d92d20"; g.fillText("עכשיו", xv(now), pad.t + 9);
+  }
+  g.textAlign = "right"; g.fillStyle = "#667085";
+  [0.2, 1, 5, 20].filter(v => v <= maxR).forEach(v => g.fillText(String(v), pad.l - 4, yv(v) + 4));
+}
+
+function update() {
+  const now = nowIsrael(), last = FRAMES[FRAMES.length - 1];
+  const fc = forecast(point.lat, point.lon), obs = observed(point.lat, point.lon);
+  const [v1, v2] = verdict(fc, now);
+  document.getElementById("where").textContent = point.name;
+  document.getElementById("verdict").textContent = v1;
+  const age = Math.round(now - last.time);
+  document.getElementById("sub").innerHTML = (v2 ? v2 + "<br>" : "") +
+    `מכ"ם מ־${hhmm(last.time)}` + (age > 25 ? ` <span class="stale">(לפני ${age} דקות – הנתונים לא עדכניים)</span>` : ` (לפני ${age} דקות)`);
+  const k = kmh(point.lat, point.lon);
+  document.getElementById("motion").textContent = `הגשם כאן זז בכ־${k.spd.toFixed(0)} קמ"ש, מכיוון ${k.name} (${k.from.toFixed(0)}°).`;
+  draw(obs, fc, now);
+  if (marker) marker.setLatLng([point.lat, point.lon]);
+}
+
+function showFrame(i) {
+  frameIdx = i;
+  const f = FRAMES[i];
+  overlay.setUrl(f.url);
+  document.getElementById("slider").value = i;
+  document.getElementById("frameinfo").textContent = `מכ"ם ${hhmm(f.time)}`;
+}
+
+function arrows() {
+  const { cy, cx, u, v, measured } = META.motion, layer = L.layerGroup();
+  cy.forEach((y, i) => cx.forEach((x, j) => {
+    const a = toLatLon(x, y), b = toLatLon(x + u[i][j] * 30, y + v[i][j] * 30);
+    const col = measured[i][j] ? "#111" : "#9aa1ab";
+    L.polyline([a, b], { color: col, weight: 2, opacity: 0.8, interactive: false }).addTo(layer);
+    L.circleMarker(b, { radius: 2.5, color: col, fillOpacity: 1, weight: 1, interactive: false }).addTo(layer);
+  }));
+  return layer;
+}
+
+async function init() {
+  META = await (await fetch("data/nowcast.json", { cache: "no-store" })).json();
+  FRAMES = await Promise.all(META.frames.map(loadFrame));
+  const { N, S, E, W } = META.bounds;
+  map = L.map("map", { zoomControl: true }).setView([31.9, 34.95], 8);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
+  overlay = L.imageOverlay(FRAMES[FRAMES.length - 1].url, [[S, W], [N, E]], { opacity: 0.75 }).addTo(map);
+  const arr = arrows().addTo(map);
+  L.control.layers(null, { "מכ\"ם": overlay, "חיצי תנועה": arr }, { collapsed: false }).addTo(map);
+  marker = L.marker([point.lat, point.lon]).addTo(map);
+  map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: `${e.latlng.lat.toFixed(3)}, ${e.latlng.lng.toFixed(3)}` }; update(); });
+  const sl = document.getElementById("slider"); sl.max = FRAMES.length - 1;
+  sl.oninput = () => showFrame(+sl.value);
+  document.getElementById("play").onclick = () => {
+    if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("play").textContent = "▶ הצג תנועה"; return; }
+    document.getElementById("play").textContent = "⏸ עצור";
+    let i = 0; showFrame(0);
+    playTimer = setInterval(() => { i = (i + 1) % FRAMES.length; showFrame(i); }, 600);
+  };
+  document.getElementById("locate").onclick = () => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(p => {
+      point = { lat: p.coords.latitude, lon: p.coords.longitude, name: "המיקום שלי" };
+      map.setView([point.lat, point.lon], 10); update();
+    }, () => alert("לא הצלחתי לקבל מיקום"));
+  };
+  showFrame(FRAMES.length - 1);
+  update();
+  setInterval(update, 60000);
+  window.addEventListener("resize", update);
+}
+
+init().catch(e => { document.getElementById("verdict").textContent = "שגיאה בטעינת הנתונים"; console.error(e); });

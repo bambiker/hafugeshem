@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>הפוגשם – מתי ייפסק הגשם?</title>
+<meta name="description" content="תחזית לטווח הקצר: מתי ייפסק הגשם ומתי יתחיל, לפי תנועת העננים במכ&quot;ם של השירות המטאורולוגי.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e4e7ec; --rain:#1f78d1; --dry:#2e9e5b; --past:#98a2b3; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Rubik,Arial,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:14px 18px 6px; }
+  h1 { margin:0; font-size:22px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:14px; }
+  main { display:grid; grid-template-columns: minmax(0,1.3fr) minmax(320px,1fr); gap:14px; padding:10px 18px 18px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  #map { height:min(70vh,620px); border-radius:12px; border:1px solid var(--line); }
+  #verdict { font-size:22px; font-weight:700; line-height:1.35; margin:4px 0 8px; }
+  #sub { color:var(--muted); font-size:14px; margin-bottom:10px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+  button { font:inherit; font-size:14px; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button:hover { background:#f2f4f7; }
+  #where { font-weight:600; }
+  #chart { width:100%; height:190px; display:block; }
+  .legend { display:flex; gap:14px; font-size:13px; color:var(--muted); margin-top:6px; flex-wrap:wrap; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-inline-end:4px; vertical-align:middle; }
+  #frameinfo { font-size:13px; color:var(--muted); }
+  .note { font-size:12.5px; color:var(--muted); margin-top:12px; line-height:1.5; }
+  .stale { color:#b54708; font-weight:600; }
+  input[type=range] { width:160px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>הפוגשם ☔</h1>
+  <p>מתי ייפסק הגשם? לפי תנועת הגשם במכ"ם של השירות המטאורולוגי, ל־90 הדקות הקרובות.</p>
+</header>
+<main>
+  <section>
+    <div id="map"></div>
+    <div class="row" style="margin-top:8px">
+      <button id="play">▶ הצג תנועה</button>
+      <input id="slider" type="range" min="0" max="6" value="6" dir="ltr">
+      <span id="frameinfo"></span>
+    </div>
+  </section>
+  <section class="card">
+    <div class="row">
+      <span id="where">תל אביב</span>
+      <button id="locate">📍 המיקום שלי</button>
+    </div>
+    <div id="verdict">טוען נתוני מכ"ם…</div>
+    <div id="sub"></div>
+    <canvas id="chart"></canvas>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--past)"></span>נמדד (חצי השעה האחרונה)</span>
+      <span><span class="sw" style="background:var(--rain)"></span>תחזית</span>
+      <span>קו מקווקו: סף גשם (0.2 מ"מ/שעה)</span>
+    </div>
+    <div id="motion" class="note"></div>
+    <div class="note">
+      לחצו על המפה כדי לבחור מקום. החיצים מראים לאן הגשם יגיע תוך 30 דקות: חץ שחור חושב מגשם שנראה באזור, חץ אפור הוערך לפי האזורים הקרובים.<br>
+      השיטה מזיזה את הגשם לפי התנועה שלו ולא צופה היווצרות או התפרקות של עננים, ולכן היא טובה בעיקר ל־15–30 הדקות הקרובות. טפטוף חלש מאוד לא תמיד נראה במכ"ם.<br>
+      מקור הנתונים: <a href="https://ims.gov.il/he/RadarSatellite" target="_blank" rel="noopener">מכ"ם השירות המטאורולוגי</a>. הנתונים מתעדכנים בערך כל 10 דקות.
+      קוד: <a href="https://github.com/bambiker/hafugeshem" target="_blank" rel="noopener">GitHub</a>.
+    </div>
+  </section>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import numpy as np
 from PIL import Image
 
-LAT, LON = (float(sys.argv[1]), float(sys.argv[2])) if len(sys.argv) > 2 else (32.0853, 34.7818)
+LAT, LON = 32.0853, 34.7818  # default: Tel Aviv
 BASE = "https://ims.gov.il"
 # Leaflet bounds from ims.gov.il radar-satellite.events.js: [[latN, lonE], [latS, lonW]]
 N, E, S, W = 34.5318966003582659, 37.864813247553009, 29.4468656950938161, 31.7662931774178858
@@ -68,6 +68,9 @@ def shift_est(a, b):
 
 
 def main():
+    global LAT, LON
+    if len(sys.argv) > 2:
+        LAT, LON = float(sys.argv[1]), float(sys.argv[2])
     data = json.loads(get(BASE + "/he/radar_satellite"))["data"]
     frames = [f for f in data["types"]["IMSRadar"] if f["file_name"].endswith("_0.png")]
     frames.sort(key=lambda f: f["forecast_time"])
