@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>הפוגשם – מתי ייפסק הגשם?</title>
 <meta name="description" content="תחזית לטווח הקצר: מתי ייפסק הגשם ומתי יתחיל, לפי תנועת העננים במכ&quot;ם של השירות המטאורולוגי.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f78d1">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="הפוגשם">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e4e7ec; --rain:#1f78d1; --dry:#2e9e5b; --past:#98a2b3; }
@@ -30,13 +37,28 @@
   .note { font-size:12.5px; color:var(--muted); margin-top:12px; line-height:1.5; }
   .stale { color:#b54708; font-weight:600; }
   input[type=range] { width:160px; }
+  header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+  #install { background:#1f78d1; color:#fff; border-color:#1f78d1; font-weight:600; white-space:nowrap; }
+  #install:hover { background:#1865b3; }
+  #install[hidden] { display:none; }
+  #ioshelp { position:fixed; inset:auto 12px 12px 12px; background:#1d2330; color:#fff; padding:14px 16px; border-radius:12px;
+             font-size:15px; line-height:1.5; z-index:2000; box-shadow:0 6px 24px rgba(0,0,0,.25); }
+  #ioshelp[hidden] { display:none; }
+  #ioshelp button { margin-top:8px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>הפוגשם ☔</h1>
-  <p>מתי ייפסק הגשם? לפי תנועת הגשם במכ"ם של השירות המטאורולוגי, ל־90 הדקות הקרובות.</p>
+  <div>
+    <h1>הפוגשם ☔</h1>
+    <p>מתי ייפסק הגשם? לפי תנועת הגשם במכ"ם של השירות המטאורולוגי, ל־90 הדקות הקרובות.</p>
+  </div>
+  <button id="install" hidden>📲 התקנה כאפליקציה</button>
 </header>
+<div id="ioshelp" hidden>
+  כדי להתקין באייפון: לוחצים על כפתור השיתוף <b>⎙</b> בתחתית Safari, ובוחרים <b>"הוספה למסך הבית"</b>.
+  <div><button id="ioshelp-close">הבנתי</button></div>
+</div>
 <main>
   <section>
     <div id="map"></div>

@@ -214,3 +214,21 @@ async function init() {
 }
 
 init().catch(e => { document.getElementById("verdict").textContent = "שגיאה בטעינת הנתונים"; console.error(e); });
+
+// ---- install as an app (PWA) ----
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.error);
+(() => {
+  const btn = document.getElementById("install"), help = document.getElementById("ioshelp");
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  if (standalone) return;                                  // already installed and running as an app
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  let deferred = null;
+  window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; btn.hidden = false; });
+  window.addEventListener("appinstalled", () => { btn.hidden = true; deferred = null; });
+  if (ios) btn.hidden = false;                             // Safari has no install prompt: show instructions
+  btn.onclick = async () => {
+    if (deferred) { deferred.prompt(); await deferred.userChoice; deferred = null; btn.hidden = true; }
+    else if (ios) help.hidden = false;
+  };
+  document.getElementById("ioshelp-close").onclick = () => { help.hidden = true; };
+})();
