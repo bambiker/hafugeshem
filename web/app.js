@@ -109,7 +109,10 @@ function verdict(fc, now) {
     if (!stop) return { state: "rain", label: "☔ יורד גשם", big: "בלי הפסקה", detail: "לא צפויה הפוגה בשעה וחצי הקרובות",
                         sentence: "יורד גשם, ולא צפויה הפסקה בשעה וחצי הקרובות" };
     const back = future.find(p => p.t > stop.t && wet(p.r));
-    const detail = `בערך ב־${hhmm(stop.t)}. ` + (back ? `הפוגה של כ־${back.t - stop.t} דקות, ואז הגשם חוזר (${hhmm(back.t)})` : "ואחר כך יבש עד סוף הטווח");
+    const last = future[future.length - 1];
+    const detail = `בערך ב־${hhmm(stop.t)}. ` + (back
+      ? `אחר כך יהיו כ־${back.t - stop.t} דקות בלי גשם (עד ${hhmm(back.t)}). אם צריך לצאת מהבית, זה החלון.`
+      : `ואחר כך יבש לפחות עד ${hhmm(last.t)}.`);
     return { state: "rain", label: "☔ יורד גשם. הוא ייפסק", big: minsText(inMin(stop)), detail,
              sentence: `יורד גשם. צפוי להיפסק בעוד כ־${inMin(stop)} דקות (${hhmm(stop.t)})` + (back ? `, וחוזר בערך ב־${hhmm(back.t)}` : "") };
   }
@@ -117,7 +120,9 @@ function verdict(fc, now) {
   if (!next) return { state: "dry", label: "☀️ יבש", big: "בלי גשם", detail: "לא צפוי גשם בשעה וחצי הקרובות",
                       sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
   return { state: "dry", label: "☀️ יבש עכשיו. הגשם יתחיל", big: minsText(inMin(next)),
-           detail: `בערך ב־${hhmm(next.t)}. ` + (inMin(next) >= 15 ? "זה הזמן לצאת" : "כדאי למהר או לחכות"),
+           detail: `בערך ב־${hhmm(next.t)}. ` + (inMin(next) >= 15
+             ? `יש בערך ${inMin(next)} דקות בלי גשם: אם צריך לצאת מהבית, עדיף עכשיו.`
+             : `נשארו רק כ־${inMin(next)} דקות בלי גשם: ליציאה קצרה כדאי למהר, אחרת עדיף לחכות להפוגה.`),
            sentence: `יבש עכשיו. גשם צפוי בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})` };
 }
 
