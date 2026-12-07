@@ -148,12 +148,16 @@
       <span class="seg" id="vermetric">
         <button data-v="csi" class="on">הצלחה</button><button data-v="pod">גשם שתפסנו</button><button data-v="far">אזעקות שווא</button>
       </span>
+      <span class="seg" id="vervs">
+        <button data-v="per" class="on">מול "מה שהיה הוא שיהיה"</button><button data-v="ecmwf">מול ECMWF</button>
+      </span>
     </div>
     <div id="verinfo" class="note" style="margin:0 0 8px"></div>
     <canvas id="verchart" style="width:100%;height:240px;display:block"></canvas>
     <div class="legend">
       <span><span class="sw" style="background:#1f78d1"></span>התחזית (הזזת הגשם לפי התנועה)</span>
       <span><span class="sw" style="background:#98a2b3"></span>"מה שהיה הוא שיהיה"</span>
+      <span id="ecmlegend" hidden><span class="sw" style="background:#e8710a"></span>ECMWF (Open-Meteo, שעתי)</span>
     </div>
   </section>
 </main>

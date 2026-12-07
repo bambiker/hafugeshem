@@ -13,9 +13,14 @@ import numpy as np
 from PIL import Image
 import nowcast as n
 import nowcast2 as m
+import nwp
 
 IL = ZoneInfo("Asia/Jerusalem")
 LEADS = list(range(5, 61, 5))
+# adv/per: forecast and persistence on a dense grid of radar pixels where it rained lately.
+# g_adv/g_per/g_nwp: the same plus ECMWF, on the 0.25° ECMWF grid, so the three are compared on the same points.
+KEYS = ["adv", "per", "g_adv", "g_per", "g_nwp"]
+zero = lambda: [[0, 0, 0] for _ in LEADS]
 STATS_EVERY = timedelta(minutes=15)
 TFMT = "%Y-%m-%dT%H:%M:00"
 
@@ -61,7 +66,7 @@ def box_mean(f, xs, ys, r=2):
     return res
 
 
-def verify_each(allf):
+def verify_each(allf, snaps):
     """For every frame that has 30 minutes of history, forecast up to 60 minutes ahead and compare with
     what the radar then showed. Returns {origin_time: {"adv": [[hit, miss, false_alarm] per lead],
     "per": [...], "complete": bool}}. "adv" is the forecast, "per" is persistence ("what was, will be").
@@ -71,50 +76,83 @@ def verify_each(allf):
     sel = cover[gy, gx]
     xs0, ys0 = gx[sel].astype(float), gy[sel].astype(float)
     times = [t for t, _ in allf]
+    h, w = allf[-1][1].shape
+    gpx = np.array([n.to_px(la, lo, w, h) for la, lo in nwp.POINTS])
+    gx0, gy0 = gpx[:, 0], gpx[:, 1]
     res = {}
     for i in range(6, len(allf) - 1):
         t0, f0 = allf[i]
         past = allf[i - 6:i + 1]
         U, V, _, (cy, cx) = m.motion_field(past)
-        counts = {"adv": [[0, 0, 0] for _ in LEADS], "per": [[0, 0, 0] for _ in LEADS]}
+        counts = {k: zero() for k in KEYS}
         xs, ys = xs0.copy(), ys0.copy()
-        complete = True
+        gx, gy = gx0.copy(), gy0.copy()
+        complete, has_nwp = True, False
         for minute in range(1, LEADS[-1] + 1):
             vx, vy = sample_many(U, V, cy, cx, xs, ys)
             xs, ys = xs - vx, ys - vy
+            vx, vy = sample_many(U, V, cy, cx, gx, gy)
+            gx, gy = gx - vx, gy - vy
             if minute not in LEADS:
                 continue
             target = t0 + timedelta(minutes=minute)
             if target not in times:
                 complete = False
                 continue
-            obs = box_mean(allf[times.index(target)][1], xs0, ys0)
+            fobs = allf[times.index(target)][1]
+            obs = box_mean(fobs, xs0, ys0)
             k = LEADS.index(minute)
-            for key, fc in (("adv", box_mean(f0, xs, ys)), ("per", box_mean(f0, xs0, ys0))):
-                ok_ = ~np.isnan(obs) & ~np.isnan(fc)
-                o, f_ = obs[ok_] >= m.RAIN_MM, fc[ok_] >= m.RAIN_MM
+
+            def add(key, o_mm, fc_bool_or_mm, is_bool=False):
+                fcv = np.array([np.nan if v is None else float(v) for v in fc_bool_or_mm]) if is_bool else fc_bool_or_mm
+                ok_ = ~np.isnan(o_mm) & ~np.isnan(fcv)
+                o = o_mm[ok_] >= m.RAIN_MM
+                f_ = fcv[ok_] >= (0.5 if is_bool else m.RAIN_MM)
                 c = counts[key][k]
                 c[0] += int((o & f_).sum()); c[1] += int((o & ~f_).sum()); c[2] += int((~o & f_).sum())
+
+            add("adv", obs, box_mean(f0, xs, ys))
+            add("per", obs, box_mean(f0, xs0, ys0))
+            ecm, model = nwp.rain_at(snaps, t0, target, m.RAIN_MM)
+            if ecm is not None:
+                has_nwp = True
+                gobs = box_mean(fobs, gx0, gy0)
+                gok = np.array([v is not None for v in ecm])
+                gobs = np.where(gok, gobs, np.nan)          # the same points for all three
+                add("g_adv", gobs, box_mean(f0, gx, gy))
+                add("g_per", gobs, box_mean(f0, gx0, gy0))
+                add("g_nwp", gobs, ecm, is_bool=True)
+                counts["model"] = model
         counts["complete"] = complete
+        counts["has_nwp"] = has_nwp
         res[t0] = counts
     return res
 
 
 def summarise(groups, label_from, label_to, n_forecasts):
-    """Sum [hit, miss, fa] lists and turn them into % success (CSI) per lead."""
-    tot = {"adv": [[0, 0, 0] for _ in LEADS], "per": [[0, 0, 0] for _ in LEADS]}
+    """Sum [hit, miss, fa] lists and turn them into % success (CSI), hit rate and false-alarm ratio per lead."""
+    tot = {k: zero() for k in KEYS}
+    n_nwp = 0
     for g in groups:
-        for key in ("adv", "per"):
+        n_nwp += g.get("nwp_forecasts", 1 if g.get("has_nwp") else 0)
+        for key in KEYS:
+            if key not in g:
+                continue
             for k in range(len(LEADS)):
                 for j in range(3):
                     tot[key][k][j] += g[key][k][j]
     pct = lambda c: round(100 * c[0] / sum(c), 1) if sum(c) else None
     pod = lambda c: round(100 * c[0] / (c[0] + c[1]), 1) if c[0] + c[1] else None     # rain that we caught
     far = lambda c: round(100 * c[2] / (c[0] + c[2]), 1) if c[0] + c[2] else None     # our "rain" that didn't come
-    return {"leads": LEADS, "advection": [pct(c) for c in tot["adv"]], "persistence": [pct(c) for c in tot["per"]],
-            "pod": {"advection": [pod(c) for c in tot["adv"]], "persistence": [pod(c) for c in tot["per"]]},
-            "far": {"advection": [far(c) for c in tot["adv"]], "persistence": [far(c) for c in tot["per"]]},
-            "cases": [sum(c) for c in tot["adv"]], "forecasts": n_forecasts, "from": label_from, "to": label_to}
+    res = {"leads": LEADS, "forecasts": n_forecasts, "nwp_forecasts": n_nwp, "from": label_from, "to": label_to,
+           "cases": [sum(c) for c in tot["adv"]], "nwp_cases": [sum(c) for c in tot["g_nwp"]]}
+    for metric, f in (("csi", pct), ("pod", pod), ("far", far)):
+        res[metric] = {name: [f(c) for c in tot[key]] for key, name in
+                       (("adv", "advection"), ("per", "persistence"), ("g_adv", "g_advection"),
+                        ("g_per", "g_persistence"), ("g_nwp", "g_ecmwf"))}
+    # kept for older pages
+    res["advection"], res["persistence"] = res["csi"]["advection"], res["csi"]["persistence"]
+    return res
 
 
 # ---------------- accumulated stats (stats branch) ----------------
@@ -139,9 +177,12 @@ def record_stats(d, per_origin, days, state):
     touched = set()
     for t in new:
         day = t.strftime("%Y-%m-%d")
-        e = days.setdefault(day, {"forecasts": 0, "adv": [[0, 0, 0] for _ in LEADS], "per": [[0, 0, 0] for _ in LEADS]})
+        e = days.setdefault(day, {"forecasts": 0})
         e["forecasts"] += 1
-        for key in ("adv", "per"):
+        if per_origin[t].get("has_nwp"):
+            e["nwp_forecasts"] = e.get("nwp_forecasts", 0) + 1
+        for key in KEYS:
+            e.setdefault(key, zero())
             for k in range(len(LEADS)):
                 for j in range(3):
                     e[key][k][j] += per_origin[t][key][k][j]
@@ -198,7 +239,8 @@ if radar_active:
         Image.fromarray(levels(f), "L").save(os.path.join(out, "data", name), optimize=True)
         frames.append({"time": t.strftime(TFMT), "file": "data/" + name})   # Israel local time
 
-    per_origin = verify_each(allf)
+    snaps = nwp.update(stats_dir, now_il)
+    per_origin = verify_each(allf, snaps)
     origins = sorted(per_origin)
     meta["verification"] = summarise([per_origin[t] for t in origins],
                                      origins[0].strftime(TFMT) if origins else None,
