@@ -197,7 +197,7 @@ async function init() {
   map = L.map("map", { zoomControl: true }).setView([31.9, 34.95], 8);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
   overlay = L.imageOverlay(FRAMES[FRAMES.length - 1].url, [[S, W], [N, E]], { opacity: 0.75 }).addTo(map);
-  arrows().addTo(map);
+  arrowLayer = arrows().addTo(map);
   marker = L.marker([point.lat, point.lon]).addTo(map);
   map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
   const sl = document.getElementById("slider"); sl.max = FRAMES.length - 1;
@@ -221,6 +221,29 @@ async function init() {
     .then(st => { if (st.state === "granted") document.getElementById("locate").click(); }).catch(() => {});
   setInterval(update, 60000);
   window.addEventListener("resize", update);
+  // fetch newer radar data while the page stays open, and when coming back to it
+  setInterval(refreshData, 2 * 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshData(); });
+}
+
+let arrowLayer = null, refreshing = false;
+async function refreshData() {
+  if (refreshing || !META) return;
+  refreshing = true;
+  try {
+    const meta = await (await fetch("data/nowcast.json", { cache: "no-store" })).json();
+    const lastOld = META.frames[META.frames.length - 1].time, lastNew = meta.frames[meta.frames.length - 1].time;
+    if (lastNew === lastOld) return;
+    const frames = await Promise.all(meta.frames.map(loadFrame));   // colour levels are the same in every build
+    META = meta; FRAMES = frames;
+    if (playTimer) document.getElementById("play").click();
+    if (arrowLayer) map.removeLayer(arrowLayer);
+    arrowLayer = arrows().addTo(map);
+    document.getElementById("slider").max = FRAMES.length - 1;
+    showFrame(FRAMES.length - 1);
+    update();
+    if (typeof drawVerification === "function") drawVerification();
+  } catch (e) { console.error(e); } finally { refreshing = false; }
 }
 
 init().catch(e => { document.getElementById("label").textContent = "שגיאה בטעינת הנתונים"; console.error(e); });
