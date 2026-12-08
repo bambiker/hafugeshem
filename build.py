@@ -284,7 +284,7 @@ if radar_active:
         return lv
 
     frames = []
-    for t, f in fields:
+    for t, f in allf[-19:]:          # 90 minutes of radar for the map (each frame ~9 KB)
         name = f"rain_{t:%Y%m%d%H%M}.png"
         Image.fromarray(levels(f), "L").save(os.path.join(out, "data", name), optimize=True)
         frames.append({"time": t.strftime(TFMT), "file": "data/" + name})   # Israel local time

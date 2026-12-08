@@ -40,16 +40,17 @@ async function loadFrame(f) {
   g.drawImage(img, 0, 0);
   const px = g.getImageData(0, 0, c.width, c.height).data;
   const mm = new Float32Array(c.width * c.height);
-  for (let i = 0; i < mm.length; i++) { const l = px[i * 4]; mm[i] = l ? META.levels_mm[l - 1] : 0; }
-  return { time: parseLocal(f.time), mm, url: colorize(px, c.width, c.height) };
+  const lv = new Uint8Array(c.width * c.height);
+  for (let i = 0; i < mm.length; i++) { const l = px[i * 4]; lv[i] = l; mm[i] = l ? META.levels_mm[l - 1] : 0; }
+  return { time: parseLocal(f.time), mm, lv, url: colorize(lv, c.width, c.height) };
 }
 
-function colorize(px, w, h) {
+function colorize(lv, w, h) {
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   const g = c.getContext("2d"), out = g.createImageData(w, h);
   const rgb = META.levels_mm.map(v => { const s = META.colors[String(v)] || META.colors[v.toFixed(1)]; return [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)); });
   for (let i = 0; i < w * h; i++) {
-    const l = px[i * 4]; if (!l) continue;
+    const l = lv[i]; if (!l) continue;
     const [r, gg, b] = rgb[l - 1];
     out.data[i * 4] = r; out.data[i * 4 + 1] = gg; out.data[i * 4 + 2] = b; out.data[i * 4 + 3] = 200;
   }
@@ -97,7 +98,7 @@ function forecast(lat, lon) {
 
 function observed(lat, lon) {
   const [x, y] = toPx(lat, lon);
-  return FRAMES.map(f => ({ t: f.time, r: rainAt(f, x, y) }));
+  return FRAMES.slice(-7).map(f => ({ t: f.time, r: rainAt(f, x, y) }));
 }
 
 function kmh(lat, lon) {
@@ -213,12 +214,56 @@ function update() {
   if (marker) marker.setLatLng([point.lat, point.lon]);
 }
 
+// forecast maps for the next hour: the latest frame moved along the motion field (backward trajectories on a
+// coarse grid, interpolated to every pixel), the same method as the point forecast
+const MAP_FC_MIN = 60;
+let FC_FRAMES = [];
+const mapFrames = () => FRAMES.concat(FC_FRAMES);
+
+function makeForecastFrames() {
+  const last = FRAMES[FRAMES.length - 1], [w, h] = META.size, G = 8;
+  const nx = Math.ceil(w / G) + 1, ny = Math.ceil(h / G) + 1;
+  const X = new Float32Array(nx * ny), Y = new Float32Array(nx * ny);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { X[j * nx + i] = i * G; Y[j * nx + i] = j * G; }
+  const out = [];
+  for (let m = 1; m <= MAP_FC_MIN; m++) {
+    for (let k = 0; k < X.length; k++) { const [vx, vy] = motionAt(X[k], Y[k]); X[k] -= vx; Y[k] -= vy; }
+    if (m % 5) continue;
+    const lv = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const fy = y / G, j = Math.floor(fy), ay = fy - j;
+      for (let x = 0; x < w; x++) {
+        const fx = x / G, i = Math.floor(fx), ax = fx - i, k = j * nx + i;
+        const ox = Math.round(X[k] * (1 - ax) * (1 - ay) + X[k + 1] * ax * (1 - ay) + X[k + nx] * (1 - ax) * ay + X[k + nx + 1] * ax * ay);
+        const oy = Math.round(Y[k] * (1 - ax) * (1 - ay) + Y[k + 1] * ax * (1 - ay) + Y[k + nx] * (1 - ax) * ay + Y[k + nx + 1] * ax * ay);
+        if (ox >= 0 && oy >= 0 && ox < w && oy < h) lv[y * w + x] = last.lv[oy * w + ox];
+      }
+    }
+    out.push({ time: last.time + m, url: colorize(lv, w, h), fc: m });
+  }
+  return out;
+}
+
+function setFrames() {
+  FC_FRAMES = [];
+  const sl = document.getElementById("slider"); sl.max = FRAMES.length - 1;
+  showFrame(FRAMES.length - 1);
+  setTimeout(() => {          // after the page has drawn; ~0.3 s of work
+    FC_FRAMES = makeForecastFrames();
+    sl.max = mapFrames().length - 1;
+    document.getElementById("slider").value = frameIdx;
+  }, 50);
+}
+
 function showFrame(i) {
   frameIdx = i;
-  const f = FRAMES[i];
+  const f = mapFrames()[i];
   overlay.setUrl(f.url);
+  overlay.setOpacity(f.fc ? 0.6 : 0.75);
   document.getElementById("slider").value = i;
-  document.getElementById("frameinfo").textContent = `מכ"ם ${hhmm(f.time)}`;
+  const info = document.getElementById("frameinfo");
+  info.textContent = f.fc ? `תחזית ל־${hhmm(f.time)} (בעוד ${f.fc} דק' מהמכ"ם האחרון)` : `מכ"ם ${hhmm(f.time)}` + (i === FRAMES.length - 1 ? " (האחרון)" : "");
+  info.style.color = f.fc ? "#5925dc" : "";
 }
 
 function arrows() {
@@ -286,13 +331,13 @@ async function init() {
   map.on("zoomend moveend resize", redrawArrows);
   marker = L.marker([point.lat, point.lon]).addTo(map);
   map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
-  const sl = document.getElementById("slider"); sl.max = FRAMES.length - 1;
+  const sl = document.getElementById("slider");
   sl.oninput = () => showFrame(+sl.value);
   document.getElementById("play").onclick = () => {
     if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("play").textContent = "▶ הצג תנועה"; return; }
     document.getElementById("play").textContent = "⏸ עצור";
     let i = 0; showFrame(0);
-    playTimer = setInterval(() => { i = (i + 1) % FRAMES.length; showFrame(i); }, 600);
+    playTimer = setInterval(() => { i = (i + 1) % mapFrames().length; showFrame(i); }, 450);
   };
   document.getElementById("locate").onclick = () => {
     if (!navigator.geolocation) return;
@@ -301,7 +346,7 @@ async function init() {
       map.setView([point.lat, point.lon], 10); update(); nameThePoint(point);
     }, () => alert("לא הצלחתי לקבל מיקום"));
   };
-  showFrame(FRAMES.length - 1);
+  setFrames();
   update();
   if (navigator.permissions && navigator.geolocation) navigator.permissions.query({ name: "geolocation" })
     .then(st => { if (st.state === "granted") document.getElementById("locate").click(); }).catch(() => {});
@@ -332,8 +377,7 @@ async function refreshData() {
     META = meta; FRAMES = frames;
     if (playTimer) document.getElementById("play").click();
     redrawArrows();
-    document.getElementById("slider").max = FRAMES.length - 1;
-    showFrame(FRAMES.length - 1);
+    setFrames();
     update();
     if (typeof drawVerification === "function") drawVerification();
   } catch (e) { console.error(e); } finally { refreshing = false; }
