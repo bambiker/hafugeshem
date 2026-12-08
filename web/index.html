@@ -41,6 +41,7 @@
   #big { font-size:36px; font-weight:800; line-height:1.1; margin:0 0 2px; }
   .rain #big { color:#1865b3; } .dry #big { color:#237a47; }
   #detail { font-size:15px; margin-bottom:2px; }
+  #chance { font-size:14px; color:#5925dc; font-weight:600; margin-bottom:4px; }
   #contactdlg { border:1px solid var(--line); border-radius:12px; padding:16px; width:min(440px,92vw); }
   #contactdlg::backdrop { background:rgba(16,24,40,.45); }
   #contactdlg label { display:block; font-size:14px; margin-top:8px; }
@@ -127,6 +128,7 @@
         <div id="label">טוען נתוני מכ"ם…</div>
         <div id="big"></div>
         <div id="detail"></div>
+        <div id="chance"></div>
         <div id="sub"></div>
       </div>
       <div>
@@ -135,7 +137,8 @@
           <span><span class="sw" style="background:var(--past)"></span>נמדד</span>
           <span><span class="sw" style="background:var(--rain)"></span>גשם צפוי</span>
           <span><span class="sw" style="background:#b7dcc6"></span>יבש</span>
-          <span>מ"מ לשעה; קו מקווקו = סף גשם</span>
+          <span><span class="sw" style="background:#7a5af8"></span>סיכוי לגשם (%)</span>
+          <span>עמודות: מ"מ לשעה; קו מקווקו = סף גשם</span>
         </div>
       </div>
     </div>

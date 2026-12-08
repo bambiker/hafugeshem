@@ -1,6 +1,10 @@
 // הפוגשם: point nowcast in the browser from the published radar frames and motion field.
 const HORIZON = 90;          // minutes ahead
 const RADIUS = 2;            // px around the point (~1.2 km)
+// probability = wet fraction of the latest frame within this radius (px, ~0.6 km) of the trajectory origin;
+// radius per lead time chosen to minimise the Brier score on IMS frames (well calibrated: 70% means rain ~70% of the time)
+const PROB_R = { 0: 1, 5: 2, 10: 4, 15: 6, 20: 6, 25: 8, 30: 10, 35: 10, 40: 13, 45: 16, 50: 20, 55: 25 };
+const probRadius = m => PROB_R[m] ?? 30;
 const TEL_AVIV = [32.0853, 34.7818];
 
 let META, FRAMES = [], point = { lat: TEL_AVIV[0], lon: TEL_AVIV[1], name: "תל אביב" };
@@ -70,12 +74,21 @@ function rainAt(frame, x, y) {
   return s / n;
 }
 
+function wetFrac(frame, x, y, r) {
+  const [w, h] = META.size, xi = Math.round(x), yi = Math.round(y);
+  if (xi < 0 || yi < 0 || xi >= w || yi >= h) return NaN;
+  let wet = 0, n = 0;
+  for (let yy = Math.max(0, yi - r); yy <= Math.min(h - 1, yi + r); yy++)
+    for (let xx = Math.max(0, xi - r); xx <= Math.min(w - 1, xi + r); xx++) { n++; if (frame.mm[yy * w + xx] >= META.rain_mm) wet++; }
+  return wet / n;
+}
+
 function forecast(lat, lon) {
   const last = FRAMES[FRAMES.length - 1];
   let [x, y] = toPx(lat, lon);
   const out = [];
   for (let m = 0; m <= HORIZON; m++) {
-    if (m % 5 === 0) out.push({ t: last.time + m, r: rainAt(last, x, y) });
+    if (m % 5 === 0) out.push({ t: last.time + m, r: rainAt(last, x, y), p: wetFrac(last, x, y, probRadius(m)) });
     const [vx, vy] = motionAt(x, y);   // backward trajectory, one minute per step
     x -= vx; y -= vy;
   }
@@ -128,6 +141,15 @@ function verdict(fc, now) {
            sentence: `יבש עכשיו. גשם צפוי בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})` };
 }
 
+// "chance of rain" summary for the next hour, e.g. "בעוד 15 דק' 80% · 30 דק' 60% · שעה 30%"
+function chances(fc, now) {
+  const pick = mins => fc.find(p => p.t >= now + mins - 2);
+  const pct = p => p && !isNaN(p.p) ? `${Math.round(p.p * 100)}%` : null;
+  const parts = [[15, "רבע שעה"], [30, "חצי שעה"], [60, "שעה"]]
+    .map(([m, name]) => { const v = pct(pick(m)); return v && `${name}: ${v}`; }).filter(Boolean);
+  return parts.length ? "סיכוי לגשם בעוד " + parts.join(" · ") : "";
+}
+
 function draw(obs, fc, now) {
   const c = document.getElementById("chart"), dpr = window.devicePixelRatio || 1;
   const W = c.clientWidth, H = c.clientHeight;
@@ -135,7 +157,7 @@ function draw(obs, fc, now) {
   const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
   const pts = [...obs.map(p => ({ ...p, past: true })), ...fc.slice(1)];   // the latest frame is a measurement too
   const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
-  const pad = { l: 34, r: 18, t: 8, b: 22 };
+  const pad = { l: 34, r: 34, t: 8, b: 22 };
   const maxR = Math.max(2, ...pts.map(p => p.r || 0));
   const yv = r => H - pad.b - Math.log1p(r) / Math.log1p(maxR) * (H - pad.t - pad.b);
   // x runs right-to-left for Hebrew readers? keep time left-to-right like a clock axis
@@ -156,6 +178,17 @@ function draw(obs, fc, now) {
     g.strokeStyle = "#d92d20"; g.beginPath(); g.moveTo(xv(now), pad.t); g.lineTo(xv(now), H - pad.b); g.stroke();
     g.fillStyle = "#d92d20"; g.fillText("עכשיו", xv(now), pad.t + 9);
   }
+  // probability of rain (right axis 0–100%)
+  const pv = p => H - pad.b - p * (H - pad.t - pad.b);
+  const fp = fc.filter(p => !isNaN(p.p));
+  if (fp.length > 1) {
+    g.strokeStyle = "#7a5af8"; g.lineWidth = 2; g.beginPath();
+    fp.forEach((p, i) => i ? g.lineTo(xv(p.t), pv(p.p)) : g.moveTo(xv(p.t), pv(p.p))); g.stroke(); g.lineWidth = 1;
+    g.fillStyle = "#5925dc"; g.textAlign = "center"; g.font = "bold 10px system-ui";
+    fp.forEach((p, i) => { if (i % 3 === 0 && i) g.fillText(Math.round(p.p * 100) + "%", xv(p.t), Math.max(pad.t + 18, pv(p.p) - 5)); });
+    g.font = "11px system-ui"; g.textAlign = "left";
+    [0.5, 1].forEach(q => g.fillText(q * 100 + "%", W - pad.r + 3, pv(q) + 4));
+  }
   g.textAlign = "right"; g.fillStyle = "#667085";
   [0.2, 1, 5, 20].filter(v => v <= maxR).forEach(v => g.fillText(String(v), pad.l - 4, yv(v) + 4));
 }
@@ -170,6 +203,7 @@ function update() {
   document.getElementById("label").textContent = v.label;
   document.getElementById("big").textContent = v.big;
   document.getElementById("detail").textContent = v.detail;
+  document.getElementById("chance").textContent = v.state === "none" ? "" : chances(fc, now);
   const age = Math.round(now - last.time);
   document.getElementById("sub").innerHTML = `<button id="refresh" title="בדיקה אם יש נתוני מכ&quot;ם חדשים">🔄 רענון</button> ` +
     `<span class="note">מכ"ם מ־${hhmm(last.time)}` + (age > 25 ? ` <span class="stale">(לפני ${age} דקות – הנתונים לא עדכניים)</span>` : ` (לפני ${age} דקות)`) + "</span>";
