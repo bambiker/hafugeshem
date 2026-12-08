@@ -15,6 +15,7 @@ import nowcast as n
 import nowcast2 as m
 import nwp
 import decay
+import declutter
 
 IL = ZoneInfo("Asia/Jerusalem")
 LEADS = list(range(5, 61, 5))
@@ -262,6 +263,15 @@ meta = {"built_utc": built_utc, "radar_active": radar_active}
 if radar_active:
     allf = [(datetime.strptime(f["forecast_time"], "%Y-%m-%d %H:%M:%S"), n.decode(cached_get(f["file_name"])))
             for f in items]
+    # clean ground/sea clutter and streaks; learn fixed clutter from dry frames (saved hourly-ish, in the stats branch)
+    clutter = declutter.Clutter(stats_dir, allf[-1][1].shape)
+    n0 = clutter.n
+    for t, f in allf:
+        clutter.learn(t.strftime(TFMT), f)
+    if clutter.n // 12 != n0 // 12:
+        clutter.save()
+    print(f"clutter: {clutter.n} dry frames learned, {int(clutter.mask().sum())} px masked")
+    allf = [(t, clutter.clean(f)) for t, f in allf]
     prune_cache({os.path.basename(f["file_name"]) for f in items})
     fields = allf[-7:]       # the last 30 minutes, for the motion field
     U, V, ok, (cy, cx) = m.motion_field(fields)
