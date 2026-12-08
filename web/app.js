@@ -430,6 +430,9 @@ function drawVerification() {
   document.getElementById("declegend").hidden = !dec.some(v => v !== null);
   const gro = pick(ecmMode ? "g_growth" : "growth") || [];
   document.getElementById("grolegend").hidden = !gro.some(v => v !== null);
+  const area = pick(ecmMode ? "g_area" : "area") || [], smo = pick(ecmMode ? "g_smooth" : "smooth") || [];
+  document.getElementById("arealegend").hidden = !area.some(v => v !== null);
+  document.getElementById("smolegend").hidden = !smo.some(v => v !== null);
   if (!V || !adv.some(v => v !== null)) {
     info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם באזור המכ\"ם (או שהמכ\"ם כבוי), אז אין מה לבדוק."
       : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. התוצאות נשמרות מהיום והלאה, כל עוד המכ\"ם פעיל.";
@@ -460,6 +463,8 @@ function drawVerification() {
   if (ecmMode) line(ecm, "#e8710a", 2.5);
   line(dec, "#6941c6", 2, [6, 4]);
   line(gro, "#0e9384", 2.5, [1.5, 4]);
+  line(smo, "#a15c07", 2, [10, 3, 2, 3]);
+  line(area, "#dd2590", 2.5, [12, 5]);
   line(adv, "#1f78d1", 2.5);
   g.font = "bold 11px system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {

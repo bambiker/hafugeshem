@@ -22,7 +22,7 @@ IL = ZoneInfo("Asia/Jerusalem")
 LEADS = list(range(5, 61, 5))
 # adv/per: forecast and persistence on a dense grid of radar pixels where it rained lately.
 # g_adv/g_per/g_nwp: the same plus ECMWF, on the 0.25° ECMWF grid, so the three are compared on the same points.
-KEYS = ["adv", "per", "dec", "g_adv", "g_per", "g_nwp", "g_dec", "gro", "g_gro"]   # dec: experimental small-cell decay
+KEYS = ["adv", "per", "dec", "g_adv", "g_per", "g_nwp", "g_dec", "gro", "g_gro", "nb", "g_nb", "smo", "g_smo"]   # dec: experimental small-cell decay
 zero = lambda: [[0, 0, 0] for _ in LEADS]
 STATS_EVERY = timedelta(minutes=15)
 TFMT = "%Y-%m-%dT%H:%M:00"
@@ -76,6 +76,12 @@ def box_mean(f, xs, ys, r=2):
     return res
 
 
+# area method: rain if the share of wet pixels within NB_R(lead) of the trajectory origin passes NB_T(lead)
+NB_R = {5: 2, 10: 4, 15: 6, 20: 6, 25: 8, 30: 10, 35: 10, 40: 13, 45: 16, 50: 20, 55: 25, 60: 30}
+NB_T = lambda lead: 0.4 if lead <= 15 else 0.3 if lead <= 35 else 0.2
+SMOOTH_FRAMES, SMOOTH_PASSES = 13, 3       # smoothed motion: the last hour, smoothed more in space
+
+
 def verify_each(allf, snaps):
     """For every frame that has 30 minutes of history, forecast up to 60 minutes ahead and compare with
     what the radar then showed. Returns {origin_time: {"adv": [[hit, miss, false_alarm] per lead],
@@ -99,6 +105,10 @@ def verify_each(allf, snaps):
         dc.prepare(past, U, V, cy, cx)
         gr.prepare(allf[max(0, i - 12):i + 1], U, V, cy, cx)        # growth/decay places from the last hour
         acc, gacc = np.zeros_like(xs0), np.zeros_like(gx0)
+        Us, Vs, _, _ = m.motion_field(allf[max(0, i - SMOOTH_FRAMES + 1):i + 1], passes=SMOOTH_PASSES)
+        sx, sy, sgx, sgy = xs0.copy(), ys0.copy(), gx0.copy(), gy0.copy()
+        wet0 = (f0 >= m.RAIN_MM).astype(float)
+        nb_fc = lambda X, Y, lead: np.where(np.isnan(p := box_mean(wet0, X, Y, NB_R[lead])), np.nan, (p >= NB_T(lead)) * 1e3)
         counts = {k: zero() for k in KEYS}
         xs, ys = xs0.copy(), ys0.copy()
         gx, gy = gx0.copy(), gy0.copy()
@@ -109,6 +119,8 @@ def verify_each(allf, snaps):
             xs, ys = xs - vx, ys - vy
             vx, vy = sample_many(U, V, cy, cx, gx, gy)
             gx, gy = gx - vx, gy - vy
+            vx, vy = sample_many(Us, Vs, cy, cx, sx, sy); sx, sy = sx - vx, sy - vy
+            vx, vy = sample_many(Us, Vs, cy, cx, sgx, sgy); sgx, sgy = sgx - vx, sgy - vy
             if minute not in LEADS:
                 continue
             target = t0 + timedelta(minutes=minute)
@@ -133,6 +145,8 @@ def verify_each(allf, snaps):
             as_rain = lambda v: np.where(np.isnan(v), np.nan, (v >= dthr).astype(float) * 1e3)   # >= RAIN_MM when wet
             add("dec", obs, as_rain(box_mean(dfield, xs, ys)))
             add("gro", obs, gr.wet(box_mean(f0, xs, ys), acc))
+            add("nb", obs, nb_fc(xs, ys, minute))
+            add("smo", obs, box_mean(f0, sx, sy))
             ecm, model = nwp.rain_at(snaps, t0, target, m.RAIN_MM)
             if ecm is not None:
                 has_nwp = True
@@ -144,6 +158,8 @@ def verify_each(allf, snaps):
                 add("g_nwp", gobs, ecm, is_bool=True)
                 add("g_dec", gobs, as_rain(box_mean(dfield, gx, gy)))
                 add("g_gro", gobs, gr.wet(box_mean(f0, gx, gy), gacc))
+                add("g_nb", gobs, nb_fc(gx, gy, minute))
+                add("g_smo", gobs, box_mean(f0, sgx, sgy))
                 counts["model"] = model
         counts["complete"] = complete
         counts["has_nwp"] = has_nwp
@@ -172,7 +188,8 @@ def summarise(groups, label_from, label_to, n_forecasts):
         res[metric] = {name: [f(c) for c in tot[key]] for key, name in
                        (("adv", "advection"), ("per", "persistence"), ("g_adv", "g_advection"),
                         ("g_per", "g_persistence"), ("g_nwp", "g_ecmwf"),
-                        ("dec", "decay"), ("g_dec", "g_decay"), ("gro", "growth"), ("g_gro", "g_growth"))}
+                        ("dec", "decay"), ("g_dec", "g_decay"), ("gro", "growth"), ("g_gro", "g_growth"),
+                        ("nb", "area"), ("g_nb", "g_area"), ("smo", "smooth"), ("g_smo", "g_smooth"))}
     # kept for older pages
     res["advection"], res["persistence"] = res["csi"]["advection"], res["csi"]["persistence"]
     return res

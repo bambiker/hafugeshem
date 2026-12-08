@@ -47,8 +47,11 @@ def load(nframes=None):
             for f in fr]
 
 
-def motion_field(fields):
-    """Returns (vx, vy) arrays in px/min on the full image grid."""
+_PAIR = {}     # (t1, t2, y0, x0) -> shift estimate; the same frame pair gives the same answer for every origin
+
+
+def motion_field(fields, passes=1):
+    """Returns (vx, vy) arrays in px/min on the full image grid. passes = 3x3 smoothing passes."""
     h, w = fields[-1][1].shape
     cy = list(range(0, h - TILE + 1, STRIDE)); cx = list(range(0, w - TILE + 1, STRIDE))
     U = np.full((len(cy), len(cx)), np.nan); V = U.copy(); Q = np.zeros_like(U)
@@ -56,13 +59,17 @@ def motion_field(fields):
         for j, x0 in enumerate(cx):
             ests = []
             for (t1, a), (t2, b) in zip(fields[:-1], fields[1:]):
-                A, B = a[y0:y0 + TILE, x0:x0 + TILE], b[y0:y0 + TILE, x0:x0 + TILE]
-                if (A >= RAIN_MM).mean() < MIN_RAIN_FRAC or (B >= RAIN_MM).mean() < MIN_RAIN_FRAC:
-                    continue
-                dx, dy = shift_est_moving(A, B); q = 1
-                mins = (t2 - t1).total_seconds() / 60
-                if math.hypot(dx, dy) / mins <= MAX_PX_PER_MIN:
-                    ests.append((dx / mins, dy / mins, q))
+                key = (t1, t2, y0, x0)
+                if key not in _PAIR:
+                    A, B = a[y0:y0 + TILE, x0:x0 + TILE], b[y0:y0 + TILE, x0:x0 + TILE]
+                    if (A >= RAIN_MM).mean() < MIN_RAIN_FRAC or (B >= RAIN_MM).mean() < MIN_RAIN_FRAC:
+                        _PAIR[key] = None
+                    else:
+                        dx, dy = shift_est_moving(A, B)
+                        mins = (t2 - t1).total_seconds() / 60
+                        _PAIR[key] = (dx / mins, dy / mins, 1) if math.hypot(dx, dy) / mins <= MAX_PX_PER_MIN else None
+                if _PAIR[key] is not None:
+                    ests.append(_PAIR[key])
             if len(ests) >= 2:
                 e = np.array(ests)
                 U[i, j], V[i, j] = np.median(e[:, 0]), np.median(e[:, 1]); Q[i, j] = len(ests)
@@ -86,7 +93,8 @@ def motion_field(fields):
     # light smoothing (3x3 mean)
     pad = lambda A: np.pad(A, 1, mode="edge")
     sm = lambda A: sum(pad(A)[a:a + A.shape[0], b:b + A.shape[1]] for a in range(3) for b in range(3)) / 9
-    U, V = sm(U), sm(V)
+    for _ in range(passes):
+        U, V = sm(U), sm(V)
     tile_c = (np.array(cy) + TILE / 2, np.array(cx) + TILE / 2)
     return U, V, ok, tile_c
 
