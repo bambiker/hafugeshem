@@ -16,9 +16,18 @@ CB_MM = np.array([m for m, _ in CBAR])
 RAIN_MM = 0.2  # what counts as "raining" (mm/h)
 
 
-def get(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "hafugeshem-nowcast"})
-    return urllib.request.urlopen(req, timeout=30).read()
+def get(url, tries=4):
+    """GET with retries: ims.gov.il sometimes doesn't answer for a while."""
+    import time
+    for attempt in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "hafugeshem-nowcast"})
+            return urllib.request.urlopen(req, timeout=20).read()
+        except Exception as e:
+            if attempt == tries - 1:
+                raise
+            print(f"retry {attempt + 1} for {url.rsplit('/', 1)[-1]}: {e}", flush=True)
+            time.sleep(5 * (attempt + 1))
 
 
 def merc_y(lat):

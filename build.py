@@ -230,13 +230,39 @@ def period_stats(days):
     return res
 
 
+# ---------------- radar image cache (kept between runs by actions/cache) ----------------
+CACHE_DIR = os.environ.get("RADAR_CACHE")
+
+
+def cached_get(file_name):
+    """Radar images never change once published, so download each one only once."""
+    if not CACHE_DIR:
+        return n.get(n.BASE + file_name)
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    p = os.path.join(CACHE_DIR, os.path.basename(file_name))
+    if os.path.exists(p) and os.path.getsize(p) > 0:
+        return open(p, "rb").read()
+    data = n.get(n.BASE + file_name)
+    with open(p, "wb") as fh:
+        fh.write(data)
+    return data
+
+
+def prune_cache(keep):
+    if CACHE_DIR and os.path.isdir(CACHE_DIR):
+        for f in os.listdir(CACHE_DIR):
+            if f not in keep:
+                os.remove(os.path.join(CACHE_DIR, f))
+
+
 # ---------------- build ----------------
 days, state = load_stats(stats_dir) if stats_dir else ({}, {})
 meta = {"built_utc": built_utc, "radar_active": radar_active}
 
 if radar_active:
-    allf = [(datetime.strptime(f["forecast_time"], "%Y-%m-%d %H:%M:%S"), n.decode(n.get(n.BASE + f["file_name"])))
+    allf = [(datetime.strptime(f["forecast_time"], "%Y-%m-%d %H:%M:%S"), n.decode(cached_get(f["file_name"])))
             for f in items]
+    prune_cache({os.path.basename(f["file_name"]) for f in items})
     fields = allf[-7:]       # the last 30 minutes, for the motion field
     U, V, ok, (cy, cx) = m.motion_field(fields)
 

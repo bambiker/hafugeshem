@@ -35,7 +35,15 @@ jobs:
           else
             mkdir statsdir && cd statsdir && git init --quiet -b stats && git remote add origin "$url"
           fi
+      - name: Restore radar images downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: radar_cache
+          key: radar-${{ github.run_id }}
+          restore-keys: radar-
       - run: python build.py _site statsdir
+        env:
+          RADAR_CACHE: radar_cache
       - name: Save the verification results
         run: |
           cd statsdir
