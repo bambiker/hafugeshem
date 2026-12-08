@@ -222,22 +222,40 @@ function showFrame(i) {
 }
 
 function arrows() {
-  // arrow = where the rain moves in 30 minutes; shaft from the tile centre, filled triangular head at the tip
-  const { cy, cx, u, v, measured } = META.motion, layer = L.layerGroup();
-  cy.forEach((y, i) => cx.forEach((x, j) => {
-    const dx = u[i][j] * 30, dy = v[i][j] * 30, len = Math.hypot(dx, dy);
+  // arrows on an even screen grid, redrawn on zoom/pan: same spacing at any zoom, so none seems to point at a place.
+  // direction = where the rain moves; length = speed (longer = faster); black = measured nearby, gray = estimated
+  const layer = L.layerGroup(), size = map.getSize(), GAP = 95;
+  const [w, h] = META.size, { cy, cx, stride, measured } = META.motion;
+  for (let sy = GAP / 2; sy < size.y; sy += GAP) for (let sx = GAP / 2; sx < size.x; sx += GAP) {
+    const ll = map.containerPointToLatLng([sx, sy]), [x, y] = toPx(ll.lat, ll.lng);
+    if (x < 0 || y < 0 || x >= w || y >= h) continue;
+    const [vx, vy] = motionAt(x, y);
+    const i = Math.min(cy.length - 1, Math.max(0, Math.round((y - cy[0]) / stride)));
+    const j = Math.min(cx.length - 1, Math.max(0, Math.round((x - cx[0]) / stride)));
     const col = measured[i][j] ? "#111" : "#9aa1ab", op = measured[i][j] ? 0.85 : 0.7;
-    if (len < 3) {   // (almost) not moving
-      L.circleMarker(toLatLon(x, y), { radius: 2, color: col, fillOpacity: op, weight: 1, interactive: false }).addTo(layer);
-      return;
+    const spd = kmh(ll.lat, ll.lng).spd;
+    if (spd < 3) {
+      L.circleMarker(ll, { radius: 2, color: col, fillOpacity: op, weight: 1, interactive: false }).addTo(layer);
+      continue;
     }
-    const ux = dx / len, uy = dy / len, head = Math.min(9, len * 0.4), half = head * 0.55;
-    const tipX = x + dx, tipY = y + dy, baseX = tipX - ux * head, baseY = tipY - uy * head;
-    L.polyline([toLatLon(x, y), toLatLon(baseX, baseY)], { color: col, weight: 2.5, opacity: op, interactive: false }).addTo(layer);
-    L.polygon([toLatLon(tipX, tipY), toLatLon(baseX - uy * half, baseY + ux * half), toLatLon(baseX + uy * half, baseY - ux * half)],
+    const tip = map.latLngToContainerPoint(toLatLon(x + vx * 30, y + vy * 30));
+    let dx = tip.x - sx, dy = tip.y - sy; const d = Math.hypot(dx, dy) || 1;
+    const len = Math.min(44, Math.max(14, spd * 0.9));       // px on screen
+    dx = dx / d; dy = dy / d;
+    const x0 = sx - dx * len / 2, y0 = sy - dy * len / 2, tx = sx + dx * len / 2, ty = sy + dy * len / 2;
+    const head = 9, half = 5, bx = tx - dx * head, by = ty - dy * head;
+    const P = (px, py) => map.containerPointToLatLng([px, py]);
+    L.polyline([P(x0, y0), P(bx, by)], { color: col, weight: 2.5, opacity: op, interactive: false }).addTo(layer);
+    L.polygon([P(tx, ty), P(bx - dy * half, by + dx * half), P(bx + dy * half, by - dx * half)],
       { color: col, weight: 1, fillColor: col, fillOpacity: op, opacity: op, interactive: false }).addTo(layer);
-  }));
+  }
   return layer;
+}
+
+function redrawArrows() {
+  if (!map || !META || !META.motion) return;
+  if (arrowLayer) map.removeLayer(arrowLayer);
+  arrowLayer = arrows().addTo(map);
 }
 
 function radarOff() {
@@ -264,7 +282,8 @@ async function init() {
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
   overlay = L.imageOverlay(FRAMES[FRAMES.length - 1].url, [[S, W], [N, E]], { opacity: 0.75 }).addTo(map);
   map.attributionControl.setPrefix(false);
-  arrowLayer = arrows().addTo(map);
+  redrawArrows();
+  map.on("zoomend moveend resize", redrawArrows);
   marker = L.marker([point.lat, point.lon]).addTo(map);
   map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
   const sl = document.getElementById("slider"); sl.max = FRAMES.length - 1;
@@ -312,9 +331,7 @@ async function refreshData() {
     const frames = await Promise.all(meta.frames.map(loadFrame));   // colour levels are the same in every build
     META = meta; FRAMES = frames;
     if (playTimer) document.getElementById("play").click();
-    if (arrowLayer) map.removeLayer(arrowLayer);
-    map.attributionControl.setPrefix(false);
-  arrowLayer = arrows().addTo(map);
+    redrawArrows();
     document.getElementById("slider").max = FRAMES.length - 1;
     showFrame(FRAMES.length - 1);
     update();
