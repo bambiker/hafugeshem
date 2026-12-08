@@ -15,6 +15,7 @@ MIN_PIX = 12              # ~4.5 km^2
 DRY_FRAME = 0.0025        # a frame is "dry" when under 0.25% of the image (~1% of the coverage) is wet after filtering
 CLUTTER_FREQ = 0.3        # wet in >=30% of dry frames -> clutter
 MIN_DRY_FRAMES = 100      # ~8 hours of dry frames before the fixed mask is trusted
+MEMORY = 600              # dry frames (~50 hours): older frames fade out, so clutter that is gone is forgotten
 _st = np.ones((3, 3), bool)
 
 
@@ -33,11 +34,11 @@ def speckle_mask(f):
 class Clutter:
     def __init__(self, stats_dir, shape):
         self.path = os.path.join(stats_dir, "clutter.npz") if stats_dir else None
-        self.count = np.zeros(shape, np.uint16); self.n = 0; self.last = ""
+        self.count = np.zeros(shape, np.float32); self.n = 0.0; self.last = ""
         if self.path and os.path.exists(self.path):
             z = np.load(self.path)
             if z["count"].shape == shape:
-                self.count, self.n, self.last = z["count"], int(z["n"]), str(z["last"])
+                self.count, self.n, self.last = z["count"].astype(np.float32), float(z["n"]), str(z["last"])
 
     def mask(self):
         if self.n < MIN_DRY_FRAMES:
@@ -51,15 +52,15 @@ class Clutter:
         self.last = t_str
         if (speckle_mask(f_raw) & ~self.mask()).mean() > DRY_FRAME:
             return True
-        self.count = np.minimum(self.count.astype(np.uint32) + (f_raw >= WET), 65000).astype(np.uint16)
-        self.n += 1
-        if self.n > 20000:                     # keep it adaptive: halve old counts
-            self.count //= 2; self.n //= 2
+        # exponentially fading counts: n saturates at MEMORY, so the mask follows the radar as it is now
+        keep = 1 - 1 / MEMORY
+        self.count = self.count * keep + (f_raw >= WET); self.n = self.n * keep + 1
+        self.learned = getattr(self, "learned", 0) + 1
         return True
 
     def save(self):
         if self.path:
-            np.savez_compressed(self.path, count=self.count, n=self.n, last=self.last)
+            np.savez_compressed(self.path, count=self.count.astype(np.float16), n=self.n, last=self.last)
 
     def clean(self, f):
         return np.where(speckle_mask(f) & ~self.mask(), f, 0.0).astype(f.dtype)

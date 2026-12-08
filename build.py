@@ -265,12 +265,11 @@ if radar_active:
             for f in items]
     # clean ground/sea clutter and streaks; learn fixed clutter from dry frames (saved hourly-ish, in the stats branch)
     clutter = declutter.Clutter(stats_dir, allf[-1][1].shape)
-    n0 = clutter.n
     for t, f in allf:
         clutter.learn(t.strftime(TFMT), f)
-    if clutter.n // 12 != n0 // 12:
+    if getattr(clutter, "learned", 0) and (now_il.minute < 5 or clutter.n < 2):   # save about once an hour
         clutter.save()
-    print(f"clutter: {clutter.n} dry frames learned, {int(clutter.mask().sum())} px masked")
+    print(f"clutter: {clutter.n:.0f} dry frames (fading), {getattr(clutter, 'learned', 0)} new, {int(clutter.mask().sum())} px masked")
     allf = [(t, clutter.clean(f)) for t, f in allf]
     prune_cache({os.path.basename(f["file_name"]) for f in items})
     fields = allf[-7:]       # the last 30 minutes, for the motion field
