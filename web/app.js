@@ -100,7 +100,9 @@ function kmh(lat, lon) {
 function verdict(fc, now) {
   const thr = META.rain_mm, wet = r => r >= thr;
   const future = fc.filter(p => p.t >= now - 2);
-  if (!future.length || future.every(p => isNaN(p.r)))
+  if (!future.length)
+    return { state: "none", label: "נתוני המכ\"ם לא עדכניים", big: "", detail: "התחזית האחרונה כבר לא מכסה את השעה הנוכחית. נסו לרענן בעוד כמה דקות.", sentence: "נתוני המכ\"ם לא עדכניים כרגע" };
+  if (future.every(p => isNaN(p.r)))
     return { state: "none", label: "אין נתונים למקום הזה", big: "", detail: "הוא מחוץ לכיסוי המכ\"ם", sentence: "אין נתוני מכ\"ם למקום הזה" };
   const inMin = p => Math.max(0, Math.round(p.t - now));
   const minsText = m => m <= 1 ? "עוד רגע" : `בעוד ${m} דק'`;
@@ -170,7 +172,6 @@ function update() {
   document.getElementById("detail").textContent = v.detail;
   const age = Math.round(now - last.time);
   document.getElementById("sub").innerHTML = `<button id="refresh" title="בדיקה אם יש נתוני מכ&quot;ם חדשים">🔄 רענון</button> ` +
-    (age > 12 ? `<a class="note" href="https://github.com/bambiker/hafugeshem/actions/workflows/pages.yml" target="_blank" rel="noopener" title="למנהלי האתר: Run workflow">עדכון ידני ב־GitHub</a> ` : "") +
     `<span class="note">מכ"ם מ־${hhmm(last.time)}` + (age > 25 ? ` <span class="stale">(לפני ${age} דקות – הנתונים לא עדכניים)</span>` : ` (לפני ${age} דקות)`) + "</span>";
   const k = kmh(point.lat, point.lon);
   document.getElementById("motion").textContent = `הגשם כאן זז בכ־${k.spd.toFixed(0)} קמ"ש, מכיוון ${k.name} (${k.from.toFixed(0)}°).`;
@@ -215,6 +216,7 @@ function radarOff() {
   document.querySelector(".hero .legend").style.display = "none";
   document.getElementById("motion").textContent = "";
   map = L.map("map").setView([31.9, 34.95], 8);
+  map.attributionControl.setPrefix(false);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
   window.lastSentence = null;
 }
@@ -227,6 +229,7 @@ async function init() {
   map = L.map("map", { zoomControl: true }).setView([31.9, 34.95], 8);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
   overlay = L.imageOverlay(FRAMES[FRAMES.length - 1].url, [[S, W], [N, E]], { opacity: 0.75 }).addTo(map);
+  map.attributionControl.setPrefix(false);
   arrowLayer = arrows().addTo(map);
   marker = L.marker([point.lat, point.lon]).addTo(map);
   map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
@@ -276,7 +279,8 @@ async function refreshData() {
     META = meta; FRAMES = frames;
     if (playTimer) document.getElementById("play").click();
     if (arrowLayer) map.removeLayer(arrowLayer);
-    arrowLayer = arrows().addTo(map);
+    map.attributionControl.setPrefix(false);
+  arrowLayer = arrows().addTo(map);
     document.getElementById("slider").max = FRAMES.length - 1;
     showFrame(FRAMES.length - 1);
     update();
@@ -416,3 +420,32 @@ async function nameThePoint(p) {
   else p.name = name || fallback;
   update();
 }
+
+// ---- contact form: sent by FormSubmit to the site's mailbox; the address is not shown on the page ----
+(() => {
+  const dlg = document.getElementById("contactdlg"), form = document.getElementById("contactform");
+  const status = document.getElementById("cstatus"), send = document.getElementById("csend");
+  const to = () => atob("bW9jLmxpYW1nQHJla2libWFi").split("").reverse().join("");
+  document.getElementById("contact").onclick = () => { status.textContent = ""; send.disabled = false; dlg.showModal(); };
+  document.getElementById("cclose").onclick = () => dlg.close();
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    const msg = document.getElementById("cmsg").value.trim(), mail = document.getElementById("cmail").value.trim();
+    if (!msg) return;
+    send.disabled = true; status.textContent = "שולח…";
+    try {
+      const r = await fetch("https://formsubmit.co/ajax/" + to(), {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ _subject: "הפוגשם – פנייה מהאתר", _template: "table", _captcha: "false",
+                               "הודעה": msg, "מייל לתשובה": mail || "(לא צוין)", "מקום שנבחר": point.name }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || String(j.success) === "false") throw new Error(j.message || r.status);
+      status.textContent = "✓ נשלח, תודה!";
+      document.getElementById("cmsg").value = "";
+      setTimeout(() => dlg.close(), 1500);
+    } catch (err) {
+      console.error(err); status.textContent = "השליחה לא הצליחה, נסו שוב מאוחר יותר."; send.disabled = false;
+    }
+  });
+})();

@@ -41,6 +41,11 @@
   #big { font-size:36px; font-weight:800; line-height:1.1; margin:0 0 2px; }
   .rain #big { color:#1865b3; } .dry #big { color:#237a47; }
   #detail { font-size:15px; margin-bottom:2px; }
+  #contactdlg { border:1px solid var(--line); border-radius:12px; padding:16px; width:min(440px,92vw); }
+  #contactdlg::backdrop { background:rgba(16,24,40,.45); }
+  #contactdlg label { display:block; font-size:14px; margin-top:8px; }
+  #contactdlg textarea, #contactdlg input { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; margin-top:4px; }
+  button.primary { background:#1f78d1; color:#fff; border-color:#1f78d1; font-weight:600; }
   #refresh { font-size:12px; padding:2px 8px; margin-inline-end:4px; }
   #sub { color:var(--muted); font-size:14px; margin-bottom:10px; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
@@ -95,6 +100,18 @@
     <button id="install" hidden>📲 התקנה כאפליקציה</button>
   </div>
 </header>
+<dialog id="contactdlg">
+  <form id="contactform" method="dialog">
+    <h2 style="margin:0 0 8px;font-size:18px">צור קשר</h2>
+    <label>ההודעה שלך<br><textarea id="cmsg" required rows="5" maxlength="3000"></textarea></label>
+    <label>מייל לתשובה (לא חובה)<br><input id="cmail" type="email" dir="ltr" autocomplete="email"></label>
+    <div class="row" style="margin:10px 0 0">
+      <button id="csend" type="submit" class="primary">שליחה</button>
+      <button type="button" id="cclose">ביטול</button>
+      <span id="cstatus" class="note"></span>
+    </div>
+  </form>
+</dialog>
 <div id="ioshelp" hidden>
   כדי להתקין באייפון: לוחצים על כפתור השיתוף <b>⎙</b> בתחתית Safari, ובוחרים <b>"הוספה למסך הבית"</b>.
   <div><button id="ioshelp-close">הבנתי</button></div>
@@ -137,7 +154,7 @@
       לחצו על המפה כדי לבחור מקום אחר. החיצים מראים לאן הגשם יגיע תוך 30 דקות: חץ שחור חושב מגשם שנראה באזור, חץ אפור הוערך לפי האזורים הקרובים.<br>
       השיטה מזיזה את הגשם לפי התנועה שלו ולא צופה היווצרות או התפרקות של עננים, ולכן היא טובה בעיקר ל־15–30 הדקות הקרובות. טפטוף חלש מאוד לא תמיד נראה במכ"ם.<br>
       מקור הנתונים: <a href="https://ims.gov.il/he/RadarSatellite" target="_blank" rel="noopener">מכ"ם השירות המטאורולוגי</a>. הנתונים מתעדכנים בערך כל 10 דקות.
-      קוד: <a href="https://github.com/bambiker/hafugeshem" target="_blank" rel="noopener">GitHub</a>.
+      <div style="margin-top:8px"><button id="contact">✉️ צור קשר</button></div>
     </div>
   </section>
   <section class="card" style="grid-column:1/-1">
@@ -153,10 +170,10 @@
     <div id="verinfo" class="note" style="margin:0 0 8px"></div>
     <canvas id="verchart" style="width:100%;height:240px;display:block"></canvas>
     <div class="legend">
-      <span><span class="sw" style="background:#1f78d1"></span>התחזית (הזזת הגשם לפי התנועה)</span>
+      <span><span class="sw" style="background:#1f78d1"></span>הפוגשם</span>
       <span><span class="sw" style="background:#98a2b3"></span>"מה שהיה הוא שיהיה"</span>
       <span id="declegend" hidden><span class="sw" style="background:#6941c6"></span>ניסוי: עם החלשת תאים קטנים (קו מקווקו)</span>
-      <span id="ecmlegend"><span class="sw" style="background:#e8710a"></span>ECMWF (Open-Meteo, שעתי)</span>
+      <span id="ecmlegend"><span class="sw" style="background:#e8710a"></span>תחזית (ECMWF)</span>
     </div>
   </section>
 </main>
