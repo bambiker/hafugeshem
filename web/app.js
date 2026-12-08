@@ -421,11 +421,11 @@ async function nameThePoint(p) {
   update();
 }
 
-// ---- contact form: sent by FormSubmit to the site's mailbox; the address is not shown on the page ----
+// ---- contact form: sent by Web3Forms to the site's mailbox (the access key is public by design; the address is not in the page) ----
 (() => {
+  const KEY = "c0e0bd7b-25b0-4b16-9ab7-cc0ad09e7ea6";
   const dlg = document.getElementById("contactdlg"), form = document.getElementById("contactform");
   const status = document.getElementById("cstatus"), send = document.getElementById("csend");
-  const to = () => atob("bW9jLmxpYW1nQHJla2libWFi").split("").reverse().join("");
   document.getElementById("contact").onclick = () => { status.textContent = ""; send.disabled = false; dlg.showModal(); };
   document.getElementById("cclose").onclick = () => dlg.close();
   form.addEventListener("submit", async e => {
@@ -434,13 +434,14 @@ async function nameThePoint(p) {
     if (!msg) return;
     send.disabled = true; status.textContent = "שולח…";
     try {
-      const r = await fetch("https://formsubmit.co/ajax/" + to(), {
-        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ _subject: "הפוגשם – פנייה מהאתר", _template: "table", _captcha: "false",
-                               "הודעה": msg, "מייל לתשובה": mail || "(לא צוין)", "מקום שנבחר": point.name }),
+      const body = { access_key: KEY, subject: "הפוגשם – פנייה מהאתר", from_name: "הפוגשם",
+                     message: msg, "מקום שנבחר": point.name, botcheck: "" };
+      if (mail) { body.email = mail; body.replyto = mail; }
+      const r = await fetch("https://api.web3forms.com/submit", {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || String(j.success) === "false") throw new Error(j.message || r.status);
+      if (!r.ok || !j.success) throw new Error(j.message || r.status);
       status.textContent = "✓ נשלח, תודה!";
       document.getElementById("cmsg").value = "";
       setTimeout(() => dlg.close(), 1500);
