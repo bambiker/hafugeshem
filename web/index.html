@@ -96,7 +96,7 @@
 <header>
   <div>
     <h1>הפוגשם ☔</h1>
-    <p>מתי תהיה הפוגה בגשם? לפי תנועת הגשם במכ"ם של השירות המטאורולוגי, ל־90 הדקות הקרובות.</p>
+    <p>מתי תהיה הפוגה בגשם?</p>
   </div>
   <div class="row" style="margin:0;flex-wrap:nowrap">
     <a id="whatsapp" class="btn wa" target="_blank" rel="noopener">💬 שליחה לחברים בווטסאפ</a>
@@ -156,9 +156,9 @@
   <section class="card">
     <div id="motion" style="font-weight:600;margin-bottom:6px"></div>
     <div class="note" style="margin-top:0">
-      לחצו על המפה כדי לבחור מקום אחר. החיצים מראים לאן הגשם זז ובאיזו מהירות (חץ ארוך = מהיר). הם פזורים במרווחים שווים בכל זום ולא מצביעים על מקום מסוים. חץ שחור חושב מגשם שנראה באזור, חץ אפור הוערך לפי האזורים הקרובים.<br>
-      השיטה מזיזה את הגשם לפי התנועה שלו ולא צופה היווצרות או התפרקות של עננים, ולכן היא טובה בעיקר ל־15–30 הדקות הקרובות. טפטוף חלש מאוד לא תמיד נראה במכ"ם. הדים שאינם גשם (פסים דקים, נקודות בודדות והחזרים קבועים מהקרקע ומהים) מסוננים.<br>
-      מקור הנתונים: <a href="https://ims.gov.il/he/RadarSatellite" target="_blank" rel="noopener">מכ"ם השירות המטאורולוגי</a>. הנתונים מתעדכנים בערך כל 10 דקות.
+      לחצו על המפה כדי לבחור מקום אחר. החיצים מראים לאן הגשם זז (חץ ארוך = מהיר).<br>
+      התחזית מדויקת בעיקר ל־15–30 הדקות הקרובות.<br>
+      מקור הנתונים: <a href="https://ims.gov.il/he/RadarSatellite" target="_blank" rel="noopener">מכ"ם השירות המטאורולוגי</a>.
       <div style="margin-top:8px"><button id="contact">✉️ צור קשר</button></div>
     </div>
   </section>
@@ -177,13 +177,13 @@
     <div class="legend">
       <span class="tog" data-line="adv"><span class="sw" style="background:#1f78d1"></span>הפוגשם</span>
       <span class="tog" data-line="per"><span class="sw" style="background:#98a2b3"></span>"מה שהיה הוא שיהיה"</span>
-      <span id="declegend" class="tog" data-line="dec" hidden><span class="sw" style="background:#6941c6"></span>ניסוי: עם החלשת תאים קטנים (קו מקווקו)</span>
-      <span id="grolegend" class="tog" data-line="gro" hidden><span class="sw" style="background:#0e9384"></span>ניסוי: לפי אזורים שבהם הגשם התחזק או נחלש בשעה האחרונה (קו נקודות)</span>
-      <span id="arealegend" class="tog" data-line="area" hidden><span class="sw" style="background:#dd2590"></span>ניסוי: לפי השטח – גשם אם הסיכוי באזור עובר סף (מקווקו ארוך)</span>
-      <span id="smolegend" class="tog" data-line="smo" hidden><span class="sw" style="background:#a15c07"></span>ניסוי: תנועה מוחלקת מהשעה האחרונה (קו־נקודה)</span>
+      <span id="declegend" class="tog" data-line="dec" hidden><span class="sw" style="background:#6941c6"></span>ניסוי: החלשת תאים קטנים</span>
+      <span id="grolegend" class="tog" data-line="gro" hidden><span class="sw" style="background:#0e9384"></span>ניסוי: אזורי התחזקות והיחלשות</span>
+      <span id="arealegend" class="tog" data-line="area" hidden><span class="sw" style="background:#dd2590"></span>ניסוי: לפי השטח</span>
+      <span id="smolegend" class="tog" data-line="smo" hidden><span class="sw" style="background:#a15c07"></span>ניסוי: תנועה מוחלקת</span>
       <span id="ecmlegend" class="tog" data-line="ecm"><span class="sw" style="background:#e8710a"></span>תחזית (ECMWF)</span>
     </div>
-    <div class="note" style="margin-top:4px">לחיצה על שם של קו מציגה או מסתירה אותו. קווי הניסוי מוסתרים בהתחלה.</div>
+    <div class="note" style="margin-top:4px">לחצו על שם של קו כדי להציג או להסתיר אותו.</div>
   </section>
 </main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

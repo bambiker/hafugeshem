@@ -415,9 +415,9 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 // ---- verification: success rate by lead time, forecast vs persistence ----
 let verPeriod = "recent", verMetric = "csi";
 const METRIC_TEXT = {
-  csi: ["הצלחה", 'מתוך המקומות שבהם ירד גשם או שחזינו גשם, בכמה צדקנו. סופר גם פספוסים וגם אזעקות שווא. (מקומות שיבשים בכל מקרה לא נספרים: שם כמעט כל שיטה צודקת.)'],
-  pod: ["גשם שתפסנו", "מכל הגשם שירד בפועל, כמה חזינו מראש. 100% = אף פעם לא אמרנו \"יבש\" כשירד גשם (בלי פספוסים)."],
-  far: ["אזעקות שווא", "מכל הפעמים שאמרנו \"יירד גשם\", בכמה הוא לא ירד. כאן נמוך = טוב."],
+  csi: ["הצלחה", 'מתוך המקומות שבהם ירד גשם או שחזינו גשם, בכמה צדקנו.'],
+  pod: ["גשם שתפסנו", "מכל הגשם שירד בפועל, כמה חזינו מראש."],
+  far: ["אזעקות שווא", "מכל הפעמים שאמרנו \"יירד גשם\", בכמה הוא לא ירד (נמוך = טוב)."],
 };
 function verData() {
   if (verPeriod === "recent") return META.verification;
@@ -461,8 +461,6 @@ function drawVerification() {
   const when = verPeriod === "recent" ? `נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}`
              : verPeriod === "today" ? "היום" : `מ־${V.from.split("-").reverse().join("/")}`;
   info.innerHTML = `${when}: ${ecmMode ? V.nwp_forecasts : V.forecasts} תחזיות שנבדקו מול מה שהמכ"ם הראה אחר כך.<br>` +
-    (ecmMode ? 'שלוש השיטות נבדקות על אותן נקודות: רשת של 25 ק"מ (כ־100 נקודות). ECMWF נותן סכום לכל שעה, אז "גשם" אצלו = לפחות 0.2 מ"מ באותה שעה.<br>'
-             : 'עוד אין לתקופה הזו מספיק השוואות ל־ECMWF: התחזית שלו נשמרת פעם בשעה, ותחזית נכנסת להשוואה רק אחרי שעברה השעה שהיא חוזה.<br>') +
     `<b>${METRIC_TEXT[verMetric][0]}</b> = ${METRIC_TEXT[verMetric][1]}`;
   const pad = { l: 40, r: 16, t: 12, b: 34 }, L = V.leads, maxL = L[L.length - 1];
   const xv = t => pad.l + t / maxL * (W - pad.l - pad.r), yv = p => H - pad.b - p / 100 * (H - pad.t - pad.b);
