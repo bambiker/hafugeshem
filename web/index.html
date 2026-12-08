@@ -55,6 +55,8 @@
   #where { font-weight:600; }
   #chart { width:100%; height:170px; display:block; }
   .legend { display:flex; gap:14px; font-size:13px; color:var(--muted); margin-top:6px; flex-wrap:wrap; }
+  .legend .tog { cursor:pointer; user-select:none; padding:2px 6px; border-radius:6px; border:1px solid var(--line); background:#fff; }
+  .legend .tog.off { opacity:.45; text-decoration:line-through; background:transparent; }
   .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-inline-end:4px; vertical-align:middle; }
   #frameinfo { font-size:13px; color:var(--muted); }
   .note { font-size:12.5px; color:var(--muted); margin-top:12px; line-height:1.5; }
@@ -120,7 +122,7 @@
 <main>
   <section id="hero" class="card hero">
     <div class="row" style="margin-bottom:4px">
-      <span id="where">תל אביב</span>
+      <span id="where"></span>
       <button id="locate">📍 המיקום שלי</button>
     </div>
     <div class="heroGrid">
@@ -173,14 +175,15 @@
     <div id="verinfo" class="note" style="margin:0 0 8px"></div>
     <canvas id="verchart" style="width:100%;height:240px;display:block"></canvas>
     <div class="legend">
-      <span><span class="sw" style="background:#1f78d1"></span>הפוגשם</span>
-      <span><span class="sw" style="background:#98a2b3"></span>"מה שהיה הוא שיהיה"</span>
-      <span id="declegend" hidden><span class="sw" style="background:#6941c6"></span>ניסוי: עם החלשת תאים קטנים (קו מקווקו)</span>
-      <span id="grolegend" hidden><span class="sw" style="background:#0e9384"></span>ניסוי: לפי אזורים שבהם הגשם התחזק או נחלש בשעה האחרונה (קו נקודות)</span>
-      <span id="arealegend" hidden><span class="sw" style="background:#dd2590"></span>ניסוי: לפי השטח – גשם אם הסיכוי באזור עובר סף (מקווקו ארוך)</span>
-      <span id="smolegend" hidden><span class="sw" style="background:#a15c07"></span>ניסוי: תנועה מוחלקת מהשעה האחרונה (קו־נקודה)</span>
-      <span id="ecmlegend"><span class="sw" style="background:#e8710a"></span>תחזית (ECMWF)</span>
+      <span class="tog" data-line="adv"><span class="sw" style="background:#1f78d1"></span>הפוגשם</span>
+      <span class="tog" data-line="per"><span class="sw" style="background:#98a2b3"></span>"מה שהיה הוא שיהיה"</span>
+      <span id="declegend" class="tog" data-line="dec" hidden><span class="sw" style="background:#6941c6"></span>ניסוי: עם החלשת תאים קטנים (קו מקווקו)</span>
+      <span id="grolegend" class="tog" data-line="gro" hidden><span class="sw" style="background:#0e9384"></span>ניסוי: לפי אזורים שבהם הגשם התחזק או נחלש בשעה האחרונה (קו נקודות)</span>
+      <span id="arealegend" class="tog" data-line="area" hidden><span class="sw" style="background:#dd2590"></span>ניסוי: לפי השטח – גשם אם הסיכוי באזור עובר סף (מקווקו ארוך)</span>
+      <span id="smolegend" class="tog" data-line="smo" hidden><span class="sw" style="background:#a15c07"></span>ניסוי: תנועה מוחלקת מהשעה האחרונה (קו־נקודה)</span>
+      <span id="ecmlegend" class="tog" data-line="ecm"><span class="sw" style="background:#e8710a"></span>תחזית (ECMWF)</span>
     </div>
+    <div class="note" style="margin-top:4px">לחיצה על שם של קו מציגה או מסתירה אותו. קווי הניסוי מוסתרים בהתחלה.</div>
   </section>
 </main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

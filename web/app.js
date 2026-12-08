@@ -7,7 +7,16 @@ const PROB_R = { 0: 1, 5: 2, 10: 4, 15: 6, 20: 6, 25: 8, 30: 10, 35: 10, 40: 13,
 const probRadius = m => PROB_R[m] ?? 30;
 const TEL_AVIV = [32.0853, 34.7818];
 
-let META, FRAMES = [], point = { lat: TEL_AVIV[0], lon: TEL_AVIV[1], name: "תל אביב" };
+// start from the last place the user looked at (if any), not Tel Aviv
+function savedPoint() {
+  try {
+    const p = JSON.parse(localStorage.getItem("point"));
+    if (p && isFinite(p.lat) && isFinite(p.lon)) return { lat: p.lat, lon: p.lon, name: String(p.name || "").replace(/^המיקום שלי \((.*)\)$/, "$1") || "המקום ששמרתם" };
+  } catch (e) {}
+  return { lat: TEL_AVIV[0], lon: TEL_AVIV[1], name: "תל אביב" };
+}
+function savePoint() { try { localStorage.setItem("point", JSON.stringify(point)); } catch (e) {} }
+let META, FRAMES = [], point = savedPoint();
 let map, overlay, marker, frameIdx = 0, playTimer = null;
 
 const mercY = lat => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI / 180) / 2));
@@ -331,6 +340,7 @@ async function init() {
   map.on("zoomend moveend resize", redrawArrows);
   marker = L.marker([point.lat, point.lon]).addTo(map);
   map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
+  try { if (localStorage.getItem("point")) map.setView([point.lat, point.lon], 9); } catch (e) {}
   const sl = document.getElementById("slider");
   sl.oninput = () => showFrame(+sl.value);
   document.getElementById("play").onclick = () => {
@@ -339,17 +349,16 @@ async function init() {
     let i = 0; showFrame(0);
     playTimer = setInterval(() => { i = (i + 1) % mapFrames().length; showFrame(i); }, 450);
   };
-  document.getElementById("locate").onclick = () => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(p => {
-      point = { lat: p.coords.latitude, lon: p.coords.longitude, name: "המיקום שלי" };
-      map.setView([point.lat, point.lon], 10); update(); nameThePoint(point);
-    }, () => alert("לא הצלחתי לקבל מיקום"));
-  };
+  document.getElementById("locate").onclick = () => locateMe(false);
   setFrames();
-  update();
-  if (navigator.permissions && navigator.geolocation) navigator.permissions.query({ name: "geolocation" })
-    .then(st => { if (st.state === "granted") document.getElementById("locate").click(); }).catch(() => {});
+  // with location permission already given, wait for the location instead of showing another place first
+  let granted = false;
+  try { granted = navigator.geolocation && navigator.permissions && (await navigator.permissions.query({ name: "geolocation" })).state === "granted"; } catch (e) {}
+  if (granted) {
+    document.getElementById("where").textContent = "📍 מאתר את המיקום שלך…";
+    document.getElementById("label").textContent = "רגע, מאתר את המיקום שלך…";
+    if (!(await locateMe(true))) update();
+  } else update();
   setInterval(update, 60000);
   window.addEventListener("resize", update);
   // fetch newer radar data while the page stays open, and when coming back to it
@@ -414,6 +423,17 @@ function verData() {
   if (verPeriod === "recent") return META.verification;
   return META.stats && META.stats[verPeriod];
 }
+// which lines of the accuracy chart are shown; experiments start hidden. Remembered on this device.
+const DEFAULT_LINES = ["adv", "per", "ecm"];
+const SHOWN = new Set((() => { try { return JSON.parse(localStorage.getItem("lines")) || DEFAULT_LINES; } catch (e) { return DEFAULT_LINES; } })());
+document.addEventListener("click", e => {
+  const t = e.target.closest(".legend .tog"); if (!t) return;
+  const k = t.dataset.line;
+  SHOWN.has(k) ? SHOWN.delete(k) : SHOWN.add(k);
+  try { localStorage.setItem("lines", JSON.stringify([...SHOWN])); } catch (e2) {}
+  drawVerification();
+});
+
 function drawVerification() {
   const V = verData(), info = document.getElementById("verinfo");
   const c = document.getElementById("verchart"), dpr = window.devicePixelRatio || 1;
@@ -459,16 +479,18 @@ function drawVerification() {
     g.stroke(); g.setLineDash([]); g.fillStyle = col;
     if (!dash) arr.forEach((v, i) => { if (v !== null) { g.beginPath(); g.arc(xv(L[i]), yv(v), 3, 0, 7); g.fill(); } });
   };
-  line(per, "#98a2b3", 2);
-  if (ecmMode) line(ecm, "#e8710a", 2.5);
-  line(dec, "#6941c6", 2, [6, 4]);
-  line(gro, "#0e9384", 2.5, [1.5, 4]);
-  line(smo, "#a15c07", 2, [10, 3, 2, 3]);
-  line(area, "#dd2590", 2.5, [12, 5]);
-  line(adv, "#1f78d1", 2.5);
+  const on = k => SHOWN.has(k), none = [];
+  document.querySelectorAll(".legend .tog").forEach(el => el.classList.toggle("off", !on(el.dataset.line)));
+  line(on("per") ? per : none, "#98a2b3", 2);
+  if (ecmMode && on("ecm")) line(ecm, "#e8710a", 2.5);
+  line(on("dec") ? dec : none, "#6941c6", 2, [6, 4]);
+  line(on("gro") ? gro : none, "#0e9384", 2.5, [1.5, 4]);
+  line(on("smo") ? smo : none, "#a15c07", 2, [10, 3, 2, 3]);
+  line(on("area") ? area : none, "#dd2590", 2.5, [12, 5]);
+  if (on("adv")) line(adv, "#1f78d1", 2.5);
   g.font = "bold 11px system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {
-    const a = adv[i], p = ecmMode ? ecm[i] : per[i]; if (a == null) return;   // label ours and the strongest rival
+    const a = on("adv") ? adv[i] : null, p = ecmMode ? (on("ecm") ? ecm[i] : null) : (on("per") ? per[i] : null); if (a == null) return;   // label ours and the strongest rival
     const aAbove = p == null || a >= p;
     g.fillStyle = "#1f78d1"; g.fillText(a.toFixed(0) + "%", xv(L[i]), yv(a) + (aAbove ? -8 : 16));
     if (p != null) { g.fillStyle = ecmMode ? "#e8710a" : "#667085"; g.fillText(p.toFixed(0) + "%", xv(L[i]), yv(p) + (aAbove ? 16 : -8)); }
@@ -514,6 +536,17 @@ async function placeName(lat, lon) {
   placeCache.set(key, name);
   return name;
 }
+function locateMe(auto) {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) return resolve(false);
+    navigator.geolocation.getCurrentPosition(p => {
+      point = { lat: p.coords.latitude, lon: p.coords.longitude, name: "המיקום שלי" };
+      map.setView([point.lat, point.lon], 10); update(); nameThePoint(point); resolve(true);
+    }, () => { if (!auto) alert("לא הצלחתי לקבל מיקום"); resolve(false); },
+    { timeout: auto ? 8000 : 20000, maximumAge: 5 * 60000 });
+  });
+}
+
 async function nameThePoint(p) {
   const fallback = `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;
   let name;
@@ -521,6 +554,7 @@ async function nameThePoint(p) {
   if (point !== p) return;                 // the user already picked another point
   if (p.name === "המיקום שלי") p.name = name ? `המיקום שלי (${name})` : p.name;
   else p.name = name || fallback;
+  savePoint();
   update();
 }
 
