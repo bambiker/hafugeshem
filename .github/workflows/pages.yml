@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"   # off the round minutes, when GitHub is less busy; runs can still be late
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"   # off the round minutes, when GitHub is less busy; runs can still be late
   workflow_dispatch:
 
 permissions:
