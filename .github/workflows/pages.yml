@@ -35,6 +35,16 @@ jobs:
           else
             mkdir statsdir && cd statsdir && git init --quiet -b stats && git remote add origin "$url"
           fi
+      - name: Get the radar archive branch (raw frames for training a learned model)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}"
+          if git ls-remote --exit-code --heads "$url" archive >/dev/null; then
+            git clone --quiet --depth 1 --branch archive "$url" archivedir
+          else
+            mkdir archivedir && cd archivedir && git init --quiet -b archive && git remote add origin "$url"
+          fi
       - name: Restore radar images downloaded by earlier runs
         uses: actions/cache@v4
         with:
@@ -44,6 +54,7 @@ jobs:
       - run: python build.py _site statsdir
         env:
           RADAR_CACHE: radar_cache
+          ARCHIVE_DIR: archivedir
       - name: Save the verification results
         run: |
           cd statsdir
@@ -52,6 +63,14 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit --quiet -m "Verification results"
           git push --quiet origin stats
+      - name: Save new radar frames to the archive
+        run: |
+          cd archivedir
+          git add -A
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Radar frames"
+          git push --quiet origin archive || echo "archive push failed (will retry next run)"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

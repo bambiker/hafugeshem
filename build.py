@@ -287,6 +287,24 @@ meta = {"built_utc": built_utc, "radar_active": radar_active}
 if radar_active:
     allf = [(datetime.strptime(f["forecast_time"], "%Y-%m-%d %H:%M:%S"), n.decode(cached_get(f["file_name"])))
             for f in items]
+    mm_levels = sorted(n.CB_MM)                       # 0.1 .. 200
+
+    def levels(f):
+        lv = np.zeros(f.shape, np.uint8)
+        for i, v in enumerate(mm_levels, start=1):
+            lv[f >= v - 1e-6] = i
+        return lv
+
+    # archive every raw frame (colour-level PNG, ~1-10 KB) for training a learned model later
+    arch = os.environ.get("ARCHIVE_DIR")
+    if arch:
+        added = 0
+        for t, f in allf:
+            fp = os.path.join(arch, f"{t:%Y/%m/%d}", f"{t:%H%M}.png")
+            if not os.path.exists(fp):
+                os.makedirs(os.path.dirname(fp), exist_ok=True)
+                Image.fromarray(levels(f), "L").save(fp, optimize=True); added += 1
+        print(f"archive: {added} new frames")
     # clean ground/sea clutter and streaks; learn fixed clutter from dry frames (saved hourly-ish, in the stats branch)
     clutter = declutter.Clutter(stats_dir, allf[-1][1].shape)
     for t, f in allf:
@@ -299,13 +317,6 @@ if radar_active:
     fields = allf[-7:]       # the last 30 minutes, for the motion field
     U, V, ok, (cy, cx) = m.motion_field(fields)
 
-    mm_levels = sorted(n.CB_MM)                       # 0.1 .. 200
-
-    def levels(f):
-        lv = np.zeros(f.shape, np.uint8)
-        for i, v in enumerate(mm_levels, start=1):
-            lv[f >= v - 1e-6] = i
-        return lv
 
     frames = []
     for t, f in allf[-19:]:          # 90 minutes of radar for the map (each frame ~9 KB)
