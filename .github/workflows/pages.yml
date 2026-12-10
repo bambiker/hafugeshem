@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false   # queue instead of cancelling: a run that is building finishes (no red "cancelled" runs)
 
 jobs:
   build:
