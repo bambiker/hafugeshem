@@ -41,6 +41,8 @@
   #map { height:min(60vh,560px); border-radius:12px; border:1px solid var(--line); }
   .hero { grid-column:1/-1; transition:background .3s; }
   .hero.rain { background:linear-gradient(135deg,#e8f1fc,#fff 70%); border-color:#b9d4f3; }
+  .heroGrid[hidden], #ask[hidden] { display:none; }
+  .hero.ask { background:linear-gradient(135deg,#eef4ff,#fff 70%); border-color:#b2ccff; }
   .hero.dry { background:linear-gradient(135deg,#e7f6ed,#fff 70%); border-color:#b7dcc6; }
   .heroGrid { display:grid; grid-template-columns:minmax(260px,1fr) minmax(0,1.6fr); gap:18px; align-items:center; }
   @media (max-width: 860px) { .heroGrid { grid-template-columns:1fr; gap:8px; } }
@@ -131,6 +133,16 @@
     <div class="row" style="margin-bottom:4px">
       <span id="where"></span>
       <button id="locate">📍 המיקום שלי</button>
+    </div>
+    <div id="ask" hidden>
+      <div style="font-size:20px;font-weight:700;margin-bottom:6px">מתי תהיה הפוגה בגשם אצלכם?</div>
+      <div style="font-size:15px;margin-bottom:10px">כדי לחשב את התחזית למקום שבו אתם נמצאים, צריך את המיקום שלכם. הדפדפן ישאל אם לאשר.</div>
+      <div class="row">
+        <button id="askloc" class="primary" style="font-size:16px;padding:10px 16px">📍 תחזית למיקום שלי</button>
+        <button id="askmap">🗺️ אבחר מקום במפה</button>
+      </div>
+      <div id="askmsg" class="stale" style="margin-bottom:6px"></div>
+      <div class="note" style="margin-top:0">המיקום משמש רק לחישוב התחזית כאן במכשיר שלכם, ולזיהוי שם המקום דרך OpenStreetMap. הוא לא נשמר אצלנו.</div>
     </div>
     <div class="heroGrid">
       <div>

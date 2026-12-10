@@ -206,7 +206,29 @@ function draw(obs, fc, now) {
   [0.2, 1, 5, 20].filter(v => v <= maxR).forEach(v => g.fillText(String(v), pad.l - 4, yv(v) + 4));
 }
 
+// first visit with no location: ask clearly instead of silently showing Tel Aviv
+let asking = false;
+function showAsk(msg) {
+  asking = true;
+  document.getElementById("hero").className = "card hero ask";
+  document.getElementById("ask").hidden = false;
+  document.querySelector(".heroGrid").hidden = true;
+  document.getElementById("where").textContent = "";
+  document.getElementById("locate").hidden = true;
+  document.getElementById("askmsg").textContent = msg || "";
+  if (marker) marker.setOpacity(0);
+}
+function stopAsking() {
+  if (!asking) return;
+  asking = false;
+  document.getElementById("ask").hidden = true;
+  document.querySelector(".heroGrid").hidden = false;
+  document.getElementById("locate").hidden = false;
+  if (marker) marker.setOpacity(1);
+}
+
 function update() {
+  if (asking) return;
   const now = nowIsrael(), last = FRAMES[FRAMES.length - 1];
   const fc = forecast(point.lat, point.lon), obs = observed(point.lat, point.lon);
   const v = verdict(fc, now);
@@ -342,7 +364,7 @@ async function init() {
   redrawArrows();
   map.on("zoomend moveend resize", redrawArrows);
   marker = L.marker([point.lat, point.lon]).addTo(map);
-  map.on("click", e => { track("map_click"); point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
+  map.on("click", e => { track("map_click"); stopAsking(); point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
   try { if (localStorage.getItem("point")) map.setView([point.lat, point.lon], 9); } catch (e) {}
   const sl = document.getElementById("slider");
   sl.oninput = () => showFrame(+sl.value);
@@ -357,11 +379,25 @@ async function init() {
   // with location permission already given, wait for the location instead of showing another place first
   let granted = false;
   try { granted = navigator.geolocation && navigator.permissions && (await navigator.permissions.query({ name: "geolocation" })).state === "granted"; } catch (e) {}
+  let state = "prompt", hasSaved = false;
+  try { hasSaved = !!localStorage.getItem("point"); } catch (e) {}
+  try { if (navigator.permissions) state = (await navigator.permissions.query({ name: "geolocation" })).state; } catch (e) {}
+  document.getElementById("askloc").onclick = () => {
+    track("ask_locate");
+    document.getElementById("askmsg").textContent = "מאתר…";
+    locateMe(true).then(ok => { if (!ok) showAsk("לא התקבל מיקום (אולי הגישה למיקום חסומה בהגדרות הדפדפן). אפשר לבחור מקום במפה."); });
+  };
+  document.getElementById("askmap").onclick = () => {
+    track("ask_map");
+    document.getElementById("askmsg").textContent = "לחצו על המקום שלכם במפה 👇";
+    document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "center" });
+  };
   if (granted) {
     document.getElementById("where").textContent = "📍 מאתר את המיקום שלך…";
     document.getElementById("label").textContent = "רגע, מאתר את המיקום שלך…";
-    if (!(await locateMe(true))) update();
-  } else update();
+    if (!(await locateMe(true))) { if (hasSaved) update(); else showAsk("לא הצלחתי לקבל את המיקום. נסו שוב או בחרו מקום במפה."); }
+  } else if (hasSaved) update();
+  else showAsk(state === "denied" ? "הגישה למיקום חסומה בהגדרות הדפדפן, אז אפשר לבחור מקום במפה." : "");
   setInterval(update, 60000);
   window.addEventListener("resize", update);
   // fetch newer radar data while the page stays open, and when coming back to it
@@ -546,6 +582,7 @@ function locateMe(auto) {
     if (!navigator.geolocation) return resolve(false);
     navigator.geolocation.getCurrentPosition(p => {
       point = { lat: p.coords.latitude, lon: p.coords.longitude, name: "המיקום שלי" };
+      stopAsking();
       map.setView([point.lat, point.lon], 10); update(); nameThePoint(point); resolve(true);
     }, () => { if (!auto) alert("לא הצלחתי לקבל מיקום"); resolve(false); },
     { timeout: auto ? 8000 : 20000, maximumAge: 5 * 60000 });
