@@ -155,49 +155,70 @@ function verdict(fc, now) {
 }
 
 function draw(obs, fc, now) {
+  // bars = rain intensity every 5 minutes (gray = measured, blue = rain expected, green = dry expected);
+  // purple line = chance of rain. Left axis: mm/h (log scale); right axis: chance in %.
   const c = document.getElementById("chart"), dpr = window.devicePixelRatio || 1;
   const W = c.clientWidth, H = c.clientHeight;
   c.width = W * dpr; c.height = H * dpr;
   const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const F = (w, px) => `${w} ${px}px Rubik, system-ui`;
   const pts = [...obs.map(p => ({ ...p, past: true })), ...fc.slice(1)];   // the latest frame is a measurement too
-  const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
-  const pad = { l: 34, r: 34, t: 8, b: 22 };
+  const t0 = pts[0].t - 2.5, t1 = pts[pts.length - 1].t + 2.5;
+  const pad = { l: 46, r: 42, t: 24, b: 22 };
   const maxR = Math.max(2, ...pts.map(p => p.r || 0));
   const yv = r => H - pad.b - Math.log1p(r) / Math.log1p(maxR) * (H - pad.t - pad.b);
-  // x runs right-to-left for Hebrew readers? keep time left-to-right like a clock axis
   const xv = t => pad.l + (t - t0) / (t1 - t0) * (W - pad.l - pad.r);
   const bw = Math.max(3, (W - pad.l - pad.r) / pts.length - 2);
-  g.font = "11px Rubik, system-ui"; g.fillStyle = "#667085"; g.textAlign = "center";
+  const lastT = obs[obs.length - 1].t;
+  // past | forecast zones
+  const split = xv(lastT + 2.5);
+  g.fillStyle = "#f5f3ff"; g.fillRect(split, pad.t - 16, W - pad.r - split, H - pad.b - pad.t + 16);
+  g.font = F(600, 11.5); g.textAlign = "center";
+  g.fillStyle = "#94a3b8"; g.fillText("מה היה", (pad.l + split) / 2 - 10, pad.t - 5);
+  g.fillStyle = "#6d28d9"; g.fillText("תחזית", (split + W - pad.r) / 2 + 10, pad.t - 5);
+  // axis titles
+  g.save(); g.translate(12, (pad.t + H - pad.b) / 2); g.rotate(-Math.PI / 2);
+  g.fillStyle = "#475569"; g.font = F(600, 11); g.fillText('מ"מ לשעה', 0, 0); g.restore();
+  g.save(); g.translate(W - 6, (pad.t + H - pad.b) / 2); g.rotate(-Math.PI / 2);
+  g.fillStyle = "#6d28d9"; g.font = F(600, 11); g.fillText("סיכוי לגשם", 0, 0); g.restore();
+  // bars
   pts.forEach((p, i) => {
     if (!isNaN(p.r)) {
-      g.fillStyle = p.past ? "#cbd5e1" : (p.r >= META.rain_mm ? "#2563eb" : "#bbf7d0");
+      g.fillStyle = p.past ? "#cbd5e1" : (p.r >= META.rain_mm ? "#2563eb" : "#86efac");
       const top = yv(Math.max(p.r, 0.03));
       g.beginPath();
       if (g.roundRect) g.roundRect(xv(p.t) - bw / 2, top, bw, H - pad.b - top, [Math.min(3, bw / 2), Math.min(3, bw / 2), 0, 0]);
       else g.rect(xv(p.t) - bw / 2, top, bw, H - pad.b - top);
       g.fill();
     }
-    if (i % 3 === 0) { g.fillStyle = "#667085"; g.fillText(hhmm(p.t), xv(p.t), H - 6); }
+    if (i % 3 === 0) { g.fillStyle = "#64748b"; g.font = F(400, 11); g.fillText(hhmm(p.t), xv(p.t), H - 6); }
   });
-  g.strokeStyle = "#1d2330"; g.setLineDash([4, 3]); g.beginPath();
+  // rain threshold
+  g.strokeStyle = "#94a3b8"; g.setLineDash([4, 3]); g.beginPath();
   g.moveTo(pad.l, yv(META.rain_mm)); g.lineTo(W - pad.r, yv(META.rain_mm)); g.stroke(); g.setLineDash([]);
+  // now
   if (now >= t0 && now <= t1) {
-    g.strokeStyle = "#ef4444"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(xv(now), pad.t + 12); g.lineTo(xv(now), H - pad.b); g.stroke(); g.lineWidth = 1;
-    g.fillStyle = "#ef4444"; g.font = "600 11px Rubik, system-ui"; g.fillText("עכשיו", xv(now), pad.t + 9); g.font = "11px Rubik, system-ui";
+    g.strokeStyle = "#ef4444"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(xv(now), pad.t - 2); g.lineTo(xv(now), H - pad.b); g.stroke(); g.lineWidth = 1;
+    g.font = F(700, 10.5); g.textAlign = "center";
+    const tw = g.measureText("עכשיו").width + 10;
+    g.fillStyle = "#ef4444"; g.beginPath();
+    if (g.roundRect) g.roundRect(xv(now) - tw / 2, pad.t - 17, tw, 15, 7); else g.rect(xv(now) - tw / 2, pad.t - 17, tw, 15);
+    g.fill(); g.fillStyle = "#fff"; g.fillText("עכשיו", xv(now), pad.t - 6);
   }
-  // probability of rain (right axis 0–100%)
+  // chance of rain (right axis)
   const pv = p => H - pad.b - p * (H - pad.t - pad.b);
   const fp = fc.filter(p => !isNaN(p.p));
   if (fp.length > 1) {
     g.strokeStyle = "#7c3aed"; g.lineWidth = 2.5; g.lineJoin = "round"; g.beginPath();
     fp.forEach((p, i) => i ? g.lineTo(xv(p.t), pv(p.p)) : g.moveTo(xv(p.t), pv(p.p))); g.stroke(); g.lineWidth = 1;
-    g.fillStyle = "#5b21b6"; g.textAlign = "center"; g.font = "600 10.5px Rubik, system-ui";
-    fp.forEach((p, i) => { if (i % 3 === 0 && i) g.fillText(Math.round(p.p * 100) + "%", xv(p.t), Math.max(pad.t + 18, pv(p.p) - 5)); });
-    g.font = "11px Rubik, system-ui"; g.textAlign = "left";
-    [0.5, 1].forEach(q => g.fillText(q * 100 + "%", W - pad.r + 3, pv(q) + 4));
+    g.fillStyle = "#5b21b6"; g.textAlign = "center"; g.font = F(600, 10.5);
+    fp.forEach((p, i) => { if (i % 3 === 0 && i) g.fillText(Math.round(p.p * 100) + "%", xv(p.t), Math.max(pad.t + 24, pv(p.p) - 6)); });
+    g.font = F(400, 10.5); g.textAlign = "left"; g.fillStyle = "#6d28d9";
+    [0, 0.5, 1].forEach(q => g.fillText(q * 100 + "%", W - pad.r + 3, pv(q) + 4));
   }
-  g.textAlign = "right"; g.fillStyle = "#667085";
-  [0.2, 1, 5, 20].filter(v => v <= maxR).forEach(v => g.fillText(String(v), pad.l - 4, yv(v) + 4));
+  // left axis: mm/h
+  g.textAlign = "right"; g.fillStyle = "#475569"; g.font = F(400, 10.5);
+  [0.2, 1, 5, 20, 50].filter(v => v <= maxR * 1.05).forEach(v => g.fillText(String(v), pad.l - 4, yv(v) + 4));
 }
 
 // first visit with no location: ask clearly instead of silently showing Tel Aviv

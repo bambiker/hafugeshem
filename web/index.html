@@ -88,7 +88,7 @@
   #detail { font-size:16.5px; line-height:1.5; margin-bottom:10px; }
   #sub { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; color:var(--muted); }
   #refresh { font-size:12.5px; padding:3px 10px; background:rgba(255,255,255,.8); }
-  #chart { width:100%; height:180px; display:block; }
+  #chart { width:100%; height:210px; display:block; }
   .legend { display:flex; gap:12px; font-size:12.5px; color:var(--muted); margin-top:6px; flex-wrap:wrap; }
   .sw { display:inline-block; width:10px; height:10px; border-radius:3px; margin-inline-end:4px; vertical-align:-1px; }
 
@@ -102,6 +102,8 @@
 
   /* map */
   .mapcard { padding:14px; }
+  .side { display:flex; flex-direction:column; gap:16px; min-width:0; }
+  @media (max-width:880px) { .side { gap:12px; } }
   .maphead { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:2px 4px 10px; flex-wrap:wrap; }
   #frameinfo { font-size:13px; font-weight:600; padding:4px 10px; border-radius:999px; background:#f1f5f9; }
   #frameinfo.fc { background:#f3e8ff; color:#5b21b6; }
@@ -151,7 +153,7 @@
     main { padding:6px 10px 14px; gap:12px; }
     .card { padding:14px; } .hero { padding:16px 14px; }
     #big { font-size:40px; } #detail { font-size:15.5px; }
-    #chart { height:150px; }
+    #chart { height:190px; }
     #ask h2 { font-size:21px; }
     #map { height:52vh; }
   }
@@ -162,7 +164,7 @@
   <div class="brand">
     <div class="logo" aria-hidden="true">☔</div>
     <div>
-      <h1>הפוגשם</h1>
+      <h1>הֲפוּגֶשֶׁם</h1>
       <p class="tag">מתי תהיה הפוגה בגשם?</p>
     </div>
   </div>
@@ -227,19 +229,10 @@
       <input id="slider" type="range" min="0" max="6" value="6" dir="ltr" aria-label="זמן">
     </div>
     <div class="note maphint">מהשעה וחצי האחרונה ועד שעה קדימה · לחצו על המפה כדי לבדוק מקום אחר</div>
-    <div class="chartbox">
-      <h2 style="font-size:15px;margin:18px 4px 6px">⏱️ הגשם אצלכם, דקה אחרי דקה</h2>
-      <canvas id="chart"></canvas>
-      <div class="legend">
-        <span><span class="sw" style="background:var(--past)"></span>נמדד</span>
-        <span><span class="sw" style="background:var(--rain)"></span>גשם צפוי</span>
-        <span><span class="sw" style="background:#bbf7d0"></span>יבש</span>
-        <span><span class="sw" style="background:var(--prob)"></span>סיכוי לגשם</span>
-      </div>
-    </div>
   </section>
 
-  <section class="card" style="align-self:start">
+  <div class="side">
+  <section class="card">
     <div id="motion"></div>
     <ul class="tips">
       <li><span>➡️</span><span>החיצים מראים לאן הגשם נוסע. חץ ארוך = גשם ממהר.</span></li>
@@ -248,6 +241,19 @@
     </ul>
   </section>
 
+  <section class="card chartbox">
+      <h2 style="font-size:15px;margin:0 0 2px">☔ כמה גשם אצלכם – מה היה ומה צפוי</h2>
+      <div class="note" style="margin:0 0 8px">כל עמודה = 5 דקות. עמודה גבוהה = גשם חזק. הקו הסגול = הסיכוי שירד גשם.</div>
+      <canvas id="chart"></canvas>
+      <div class="legend">
+        <span><span class="sw" style="background:var(--past)"></span>מה שירד</span>
+        <span><span class="sw" style="background:var(--rain)"></span>גשם צפוי</span>
+        <span><span class="sw" style="background:#86efac"></span>יבש צפוי</span>
+        <span><span class="sw" style="background:var(--prob);height:3px;width:14px"></span>סיכוי לגשם</span>
+        <span><span class="sw" style="border-top:2px dashed #94a3b8;height:0;width:14px;border-radius:0"></span>מכאן זה נחשב גשם</span>
+    </div>
+  </section>
+  </div>
   <details class="card" id="verdetails">
     <summary><h2>📊 כמה אנחנו צודקים?</h2><span class="chev">▾</span></summary>
     <div class="verbody">
