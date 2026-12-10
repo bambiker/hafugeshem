@@ -8,6 +8,8 @@ import nowcast as n
 
 TILE, STRIDE = 128, 64       # px (~78 km tile, ~39 km step)
 MIN_RAIN_FRAC = 0.04         # a tile needs some echoes to give a motion
+FALLBACK_FRACS = (MIN_RAIN_FRAC, 0.015, 0.005)   # less and less, when almost nothing is measured
+FALLBACK_MIN_TILES = 3
 MAX_PX_PER_MIN = 3.0         # ~110 km/h: anything faster is a bad match
 RAIN_MM = 0.2
 
@@ -47,11 +49,21 @@ def load(nframes=None):
             for f in fr]
 
 
-_PAIR = {}     # (t1, t2, y0, x0) -> shift estimate; the same frame pair gives the same answer for every origin
+_PAIR = {}     # (t1, t2, y0, x0, min_frac) -> shift estimate; the same frame pair gives the same answer for every origin
 
 
 def motion_field(fields, passes=1):
-    """Returns (vx, vy) arrays in px/min on the full image grid. passes = 3x3 smoothing passes."""
+    """Returns (vx, vy) arrays in px/min on the full image grid. passes = 3x3 smoothing passes.
+    With only scattered light showers no tile has MIN_RAIN_FRAC of rain, so the field would be all zero and the
+    forecast would stand still: then ask for less rain per tile, step by step, until a few tiles are measured."""
+    for frac in FALLBACK_FRACS:
+        out = _motion_field(fields, passes, frac)
+        if out[2].sum() >= FALLBACK_MIN_TILES:
+            return out
+    return out
+
+
+def _motion_field(fields, passes, min_frac):
     h, w = fields[-1][1].shape
     cy = list(range(0, h - TILE + 1, STRIDE)); cx = list(range(0, w - TILE + 1, STRIDE))
     U = np.full((len(cy), len(cx)), np.nan); V = U.copy(); Q = np.zeros_like(U)
@@ -59,10 +71,10 @@ def motion_field(fields, passes=1):
         for j, x0 in enumerate(cx):
             ests = []
             for (t1, a), (t2, b) in zip(fields[:-1], fields[1:]):
-                key = (t1, t2, y0, x0)
+                key = (t1, t2, y0, x0, min_frac)
                 if key not in _PAIR:
                     A, B = a[y0:y0 + TILE, x0:x0 + TILE], b[y0:y0 + TILE, x0:x0 + TILE]
-                    if (A >= RAIN_MM).mean() < MIN_RAIN_FRAC or (B >= RAIN_MM).mean() < MIN_RAIN_FRAC:
+                    if (A >= RAIN_MM).mean() < min_frac or (B >= RAIN_MM).mean() < min_frac:
                         _PAIR[key] = None
                     else:
                         dx, dy = shift_est_moving(A, B)
