@@ -80,18 +80,12 @@
   #where { font-weight:700; font-size:16px; }
   #where:not(:empty)::before { content:"📍 "; }
   #locate { font-size:13px; padding:5px 12px; background:rgba(255,255,255,.7); }
-  .heroGrid { display:grid; grid-template-columns:minmax(260px,1fr) minmax(0,1.5fr); gap:22px; align-items:center; }
-  @media (max-width:880px) { .heroGrid { grid-template-columns:1fr; gap:10px; } }
+  .heroGrid { display:block; }
   .heroGrid[hidden], #ask[hidden] { display:none; }
   #label { display:inline-block; font-size:14px; font-weight:600; padding:4px 12px; border-radius:999px; background:rgba(255,255,255,.75); margin-bottom:8px; }
   #big { font-size:48px; font-weight:800; line-height:1.05; letter-spacing:-1px; margin:0 0 6px; }
   .rain #big { color:var(--rain-d); } .dry #big { color:var(--dry-d); }
   #detail { font-size:16.5px; line-height:1.5; margin-bottom:10px; }
-  #chance { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
-  #chance:empty { display:none; }
-  .chips-title { font-size:13px; color:var(--prob); font-weight:600; margin-inline-end:2px; }
-  .chip { font-size:13px; padding:3px 10px; border-radius:999px; background:#f3e8ff; color:#5b21b6; }
-  .chip b { font-weight:700; }
   #sub { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; color:var(--muted); }
   #refresh { font-size:12.5px; padding:3px 10px; background:rgba(255,255,255,.8); }
   #chart { width:100%; height:180px; display:block; }
@@ -217,17 +211,7 @@
         <div id="label">☁️ מושכים נתונים מהמכ"ם…</div>
         <div id="big"></div>
         <div id="detail"></div>
-        <div id="chance"></div>
         <div id="sub"></div>
-      </div>
-      <div>
-        <canvas id="chart"></canvas>
-        <div class="legend">
-          <span><span class="sw" style="background:var(--past)"></span>נמדד</span>
-          <span><span class="sw" style="background:var(--rain)"></span>גשם צפוי</span>
-          <span><span class="sw" style="background:#bbf7d0"></span>יבש</span>
-          <span><span class="sw" style="background:var(--prob)"></span>סיכוי לגשם</span>
-        </div>
       </div>
     </div>
   </section>
@@ -243,6 +227,16 @@
       <input id="slider" type="range" min="0" max="6" value="6" dir="ltr" aria-label="זמן">
     </div>
     <div class="note maphint">מהשעה וחצי האחרונה ועד שעה קדימה · לחצו על המפה כדי לבדוק מקום אחר</div>
+    <div class="chartbox">
+      <h2 style="font-size:15px;margin:18px 4px 6px">⏱️ הגשם אצלכם, דקה אחרי דקה</h2>
+      <canvas id="chart"></canvas>
+      <div class="legend">
+        <span><span class="sw" style="background:var(--past)"></span>נמדד</span>
+        <span><span class="sw" style="background:var(--rain)"></span>גשם צפוי</span>
+        <span><span class="sw" style="background:#bbf7d0"></span>יבש</span>
+        <span><span class="sw" style="background:var(--prob)"></span>סיכוי לגשם</span>
+      </div>
+    </div>
   </section>
 
   <section class="card" style="align-self:start">

@@ -154,15 +154,6 @@ function verdict(fc, now) {
            sentence: `יבש עכשיו. גשם צפוי בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})` };
 }
 
-// "chance of rain" summary for the next hour, e.g. "בעוד 15 דק' 80% · 30 דק' 60% · שעה 30%"
-function chances(fc, now) {
-  const pick = mins => fc.find(p => p.t >= now + mins - 2);
-  const pct = p => p && !isNaN(p.p) ? `${Math.round(p.p * 100)}%` : null;
-  const parts = [[15, "רבע שעה"], [30, "חצי שעה"], [60, "שעה"]]
-    .map(([m, name]) => { const v = pct(pick(m)); return v && `<span class="chip">${name} <b>${v}</b></span>`; }).filter(Boolean);
-  return parts.length ? `<span class="chips-title">סיכוי לגשם בעוד</span>` + parts.join("") : "";
-}
-
 function draw(obs, fc, now) {
   const c = document.getElementById("chart"), dpr = window.devicePixelRatio || 1;
   const W = c.clientWidth, H = c.clientHeight;
@@ -241,7 +232,6 @@ function update() {
   document.getElementById("label").textContent = v.label;
   document.getElementById("big").textContent = v.big;
   document.getElementById("detail").textContent = v.detail;
-  document.getElementById("chance").innerHTML = v.state === "none" ? "" : chances(fc, now);
   const age = Math.round(now - last.time);
   document.getElementById("sub").innerHTML = (age > 25
       ? `<span class="stale">⚠️ המכ"ם מ־${hhmm(last.time)}, לפני ${age} דק' – קצת ישן</span>`
@@ -351,7 +341,7 @@ function radarOff() {
   document.getElementById("big").textContent = "";
   document.getElementById("detail").textContent = "השירות המטאורולוגי מפעיל את מכ\"ם הגשם רק בעונת הגשמים, ובקיץ כמעט אין פה גשם. נתראה בחורף 🌧️" + last;
   document.getElementById("chart").style.display = "none";
-  document.querySelector(".hero .legend").style.display = "none";
+  document.querySelector(".chartbox").style.display = "none";
   document.getElementById("motion").textContent = "";
   map = L.map("map").setView([31.9, 34.95], 8);
   map.attributionControl.setPrefix(false);
