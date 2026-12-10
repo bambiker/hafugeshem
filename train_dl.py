@@ -4,7 +4,7 @@ usage: python train_dl.py [--archive DIR] [--cache DIR] [--npy DIR] [--epochs N]
   --archive  the 'archive' branch layout: YYYY/MM/DD/HHMM.png colour-level frames (Israel local time)
   --cache    raw IMS PNGs (IMSRadar4GIS_YYYYmmddHHMM_0.png)
   --npy      decoded fields saved as YYYYmmddHHMM.npy
-Validation is by day/night: the network is trained without one rainy period and scored on it, against the
+Validation leaves one rainy period out: the network is trained without it and scored on it, against the
 plain advection forecast on the same cells. Then the final network is trained on everything.
 """
 import argparse, glob, json, os, sys
@@ -53,10 +53,15 @@ def sample_many(U, V, cy, cx, xs, ys):
 def build_samples(frames, max_origins=300):
     """One sample per (origin, lead): X (C,h,w), y (h,w), mask (h,w), period id (the rainy spell it belongs to)."""
     times = sorted(frames)
-    period, pid, prev = {}, 0, None
+    # a new rainy period starts after a hole in the data (>30 min) or after an hour of dry radar, so the
+    # periods held out for testing are separate weather events, not neighbouring minutes of the same storm
+    period, pid, prev, dry_since = {}, 0, None, None
     for t in times:
-        if prev is not None and t - prev > timedelta(minutes=30):
+        wet = (frames[t] >= m.RAIN_MM).mean() > 0.001
+        if prev is not None and (t - prev > timedelta(minutes=30)
+                                 or (wet and dry_since is not None and t - dry_since >= timedelta(hours=1))):
             pid += 1
+        dry_since = None if wet else (dry_since or t)
         period[t] = pid; prev = t
     S = []
     five = timedelta(minutes=5)
