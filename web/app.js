@@ -7,6 +7,9 @@ const PROB_R = { 0: 1, 5: 2, 10: 4, 15: 6, 20: 6, 25: 8, 30: 10, 35: 10, 40: 13,
 const probRadius = m => PROB_R[m] ?? 30;
 const TEL_AVIV = [32.0853, 34.7818];
 
+// analytics events for Google Tag Manager (custom-event triggers with these names)
+const track = (event, data) => { try { (window.dataLayer = window.dataLayer || []).push({ event, ...data }); } catch (e) {} };
+
 // start from the last place the user looked at (if any), not Tel Aviv
 function savedPoint() {
   try {
@@ -339,17 +342,17 @@ async function init() {
   redrawArrows();
   map.on("zoomend moveend resize", redrawArrows);
   marker = L.marker([point.lat, point.lon]).addTo(map);
-  map.on("click", e => { point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
+  map.on("click", e => { track("map_click"); point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
   try { if (localStorage.getItem("point")) map.setView([point.lat, point.lon], 9); } catch (e) {}
   const sl = document.getElementById("slider");
   sl.oninput = () => showFrame(+sl.value);
   document.getElementById("play").onclick = () => {
     if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("play").textContent = "▶ הצג תנועה"; return; }
-    document.getElementById("play").textContent = "⏸ עצור";
+    document.getElementById("play").textContent = "⏸ עצור"; track("play");
     let i = 0; showFrame(0);
     playTimer = setInterval(() => { i = (i + 1) % mapFrames().length; showFrame(i); }, 450);
   };
-  document.getElementById("locate").onclick = () => locateMe(false);
+  document.getElementById("locate").onclick = () => { track("locate"); locateMe(false); };
   setFrames();
   // with location permission already given, wait for the location instead of showing another place first
   let granted = false;
@@ -369,6 +372,7 @@ async function init() {
 let arrowLayer = null, refreshing = false;
 document.addEventListener("click", async e => {
   const b = e.target.closest("#refresh"); if (!b) return;
+  track("refresh");
   b.disabled = true; b.textContent = "⏳ בודק…";
   const before = META.frames[META.frames.length - 1].time;
   await refreshData();
@@ -403,9 +407,10 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   let deferred = null;
   window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; btn.hidden = false; });
-  window.addEventListener("appinstalled", () => { btn.hidden = true; deferred = null; });
+  window.addEventListener("appinstalled", () => { btn.hidden = true; deferred = null; track("app_installed"); });
   if (ios) btn.hidden = false;                             // Safari has no install prompt: show instructions
   btn.onclick = async () => {
+    track("install_click");
     if (deferred) { deferred.prompt(); await deferred.userChoice; deferred = null; btn.hidden = true; }
     else if (ios) help.hidden = false;
   };
@@ -430,6 +435,7 @@ document.addEventListener("click", e => {
   const t = e.target.closest(".legend .tog"); if (!t) return;
   const k = t.dataset.line;
   SHOWN.has(k) ? SHOWN.delete(k) : SHOWN.add(k);
+  track("toggle_line", { line: k, shown: SHOWN.has(k) });
   try { localStorage.setItem("lines", JSON.stringify([...SHOWN])); } catch (e2) {}
   drawVerification();
 });
@@ -513,6 +519,7 @@ window.addEventListener("resize", () => META && drawVerification());
     return `${now}☔ הפוגשם – מתי תהיה הפוגה בגשם? תחזית לחצי השעה הקרובה לפי תנועת הגשם במכ"ם.\nאפשר גם להתקין כאפליקציה:\n${URL_}`;
   };
   const refresh = () => { a.href = "https://wa.me/?text=" + encodeURIComponent(text()); };
+  a.addEventListener("click", () => track("share_whatsapp"));
   refresh();
   a.addEventListener("click", refresh);            // pick up the latest forecast just before opening
   new MutationObserver(refresh).observe(document.getElementById("hero"), { childList: true, characterData: true, subtree: true });
@@ -577,7 +584,7 @@ async function nameThePoint(p) {
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.success) throw new Error(j.message || r.status);
-      status.textContent = "✓ נשלח, תודה!";
+      status.textContent = "✓ נשלח, תודה!"; track("contact_sent");
       document.getElementById("cmsg").value = "";
       setTimeout(() => dlg.close(), 1500);
     } catch (err) {
