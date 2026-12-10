@@ -355,6 +355,31 @@ function redrawArrows() {
   arrowLayer = arrows().addTo(map);
 }
 
+// the map must never trap the page: on touch screens one finger scrolls the page and two fingers move/zoom
+// the map; with a mouse, the wheel zooms the map only after clicking on it
+function makeMap() {
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const m = L.map("map", { zoomControl: true, dragging: !touch, scrollWheelZoom: false });
+  const el = m.getContainer();
+  if (touch) {
+    const hint = document.createElement("div");
+    hint.className = "maphint-overlay"; hint.textContent = "כדי להזיז את המפה – שתי אצבעות 🤏";
+    el.appendChild(hint);
+    let timer;
+    el.addEventListener("touchstart", e => { if (e.touches.length >= 2) { m.dragging.enable(); hint.classList.remove("on"); } }, { passive: true });
+    el.addEventListener("touchmove", e => {
+      if (e.touches.length === 1 && !m.dragging.enabled()) {
+        hint.classList.add("on"); clearTimeout(timer); timer = setTimeout(() => hint.classList.remove("on"), 1300);
+      }
+    }, { passive: true });
+    el.addEventListener("touchend", e => { if (e.touches.length === 0) m.dragging.disable(); }, { passive: true });
+  } else {
+    m.on("click", () => m.scrollWheelZoom.enable());
+    el.addEventListener("mouseleave", () => m.scrollWheelZoom.disable());
+  }
+  return m;
+}
+
 function radarOff() {
   const last = META.radar_last ? ` (התמונה האחרונה: ${META.radar_last.slice(8, 10)}/${META.radar_last.slice(5, 7)} ${META.radar_last.slice(11, 16)})` : "";
   document.getElementById("hero").className = "card hero dry";
@@ -364,7 +389,7 @@ function radarOff() {
   document.getElementById("chart").style.display = "none";
   document.querySelector(".chartbox").style.display = "none";
   document.getElementById("motion").textContent = "";
-  map = L.map("map").setView([31.9, 34.95], 8);
+  map = makeMap().setView([31.9, 34.95], 8);
   map.attributionControl.setPrefix(false);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
   window.lastSentence = null;
@@ -375,7 +400,7 @@ async function init() {
   if (META.radar_active === false) { radarOff(); return; }
   FRAMES = await Promise.all(META.frames.map(loadFrame));
   const { N, S, E, W } = META.bounds;
-  map = L.map("map", { zoomControl: true }).setView([31.9, 34.95], 8);
+  map = makeMap().setView([31.9, 34.95], 8);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
   overlay = L.imageOverlay(FRAMES[FRAMES.length - 1].url, [[S, W], [N, E]], { opacity: 0.75 }).addTo(map);
   map.attributionControl.setPrefix(false);
