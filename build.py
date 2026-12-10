@@ -17,12 +17,13 @@ import nwp
 import decay
 import declutter
 import growth
+import dl
 
 IL = ZoneInfo("Asia/Jerusalem")
 LEADS = list(range(5, 61, 5))
 # adv/per: forecast and persistence on a dense grid of radar pixels where it rained lately.
 # g_adv/g_per/g_nwp: the same plus ECMWF, on the 0.25° ECMWF grid, so the three are compared on the same points.
-KEYS = ["adv", "per", "dec", "g_adv", "g_per", "g_nwp", "g_dec", "gro", "g_gro", "nb", "g_nb", "smo", "g_smo"]   # dec: experimental small-cell decay
+KEYS = ["adv", "per", "dec", "g_adv", "g_per", "g_nwp", "g_dec", "gro", "g_gro", "nb", "g_nb", "smo", "g_smo", "dl", "g_dl"]   # dec: experimental small-cell decay
 zero = lambda: [[0, 0, 0] for _ in LEADS]
 STATS_EVERY = timedelta(minutes=15)
 TFMT = "%Y-%m-%dT%H:%M:00"
@@ -82,6 +83,9 @@ NB_T = lambda lead: 0.4 if lead <= 15 else 0.3 if lead <= 35 else 0.2
 SMOOTH_FRAMES, SMOOTH_PASSES = 13, 3       # smoothed motion: the last hour, smoothed more in space
 
 
+DL = dl.Model()
+
+
 def verify_each(allf, snaps):
     """For every frame that has 30 minutes of history, forecast up to 60 minutes ahead and compare with
     what the radar then showed. Returns {origin_time: {"adv": [[hit, miss, false_alarm] per lead],
@@ -108,6 +112,21 @@ def verify_each(allf, snaps):
         Us, Vs, _, _ = m.motion_field(allf[max(0, i - SMOOTH_FRAMES + 1):i + 1], passes=SMOOTH_PASSES)
         sx, sy, sgx, sgy = xs0.copy(), ys0.copy(), gx0.copy(), gy0.copy()
         wet0 = (f0 >= m.RAIN_MM).astype(float)
+        # learned model (experimental): probability maps on the coarse grid for every lead, from t0, t0-5, t0-10
+        dlp = {}
+        if DL.ok and i >= 2:
+            feats = dl.features({lag: allf[i - lag // 5][1] for lag in dl.LAGS}, U, V, cy, cx, sample_many)
+            dlp = {L: DL.prob(x) for L, x in feats.items()}
+
+        def dl_fc(X, Y, lead):
+            if lead not in dlp:
+                return np.full(X.shape, np.nan)
+            P = dlp[lead]; hh, ww = P.shape
+            xi, yi = (X // dl.DS).astype(int), (Y // dl.DS).astype(int)
+            ok_ = (xi >= 0) & (yi >= 0) & (xi < ww) & (yi < hh)
+            out = np.full(X.shape, np.nan)
+            out[ok_] = (P[yi[ok_], xi[ok_]] >= DL.thr[lead]) * 1e3
+            return out
         nb_fc = lambda X, Y, lead: np.where(np.isnan(p := box_mean(wet0, X, Y, NB_R[lead])), np.nan, (p >= NB_T(lead)) * 1e3)
         counts = {k: zero() for k in KEYS}
         xs, ys = xs0.copy(), ys0.copy()
@@ -147,6 +166,7 @@ def verify_each(allf, snaps):
             add("gro", obs, gr.wet(box_mean(f0, xs, ys), acc))
             add("nb", obs, nb_fc(xs, ys, minute))
             add("smo", obs, box_mean(f0, sx, sy))
+            add("dl", obs, dl_fc(xs0, ys0, minute))
             ecm, model = nwp.rain_at(snaps, t0, target, m.RAIN_MM)
             if ecm is not None:
                 has_nwp = True
@@ -160,6 +180,7 @@ def verify_each(allf, snaps):
                 add("g_gro", gobs, gr.wet(box_mean(f0, gx, gy), gacc))
                 add("g_nb", gobs, nb_fc(gx, gy, minute))
                 add("g_smo", gobs, box_mean(f0, sgx, sgy))
+                add("g_dl", gobs, dl_fc(gx0, gy0, minute))
                 counts["model"] = model
         counts["complete"] = complete
         counts["has_nwp"] = has_nwp
@@ -189,7 +210,8 @@ def summarise(groups, label_from, label_to, n_forecasts):
                        (("adv", "advection"), ("per", "persistence"), ("g_adv", "g_advection"),
                         ("g_per", "g_persistence"), ("g_nwp", "g_ecmwf"),
                         ("dec", "decay"), ("g_dec", "g_decay"), ("gro", "growth"), ("g_gro", "g_growth"),
-                        ("nb", "area"), ("g_nb", "g_area"), ("smo", "smooth"), ("g_smo", "g_smooth"))}
+                        ("nb", "area"), ("g_nb", "g_area"), ("smo", "smooth"), ("g_smo", "g_smooth"),
+                        ("dl", "learned"), ("g_dl", "g_learned"))}
     # kept for older pages
     res["advection"], res["persistence"] = res["csi"]["advection"], res["csi"]["persistence"]
     return res

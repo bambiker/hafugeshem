@@ -540,6 +540,8 @@ function drawVerification() {
   const area = pick(ecmMode ? "g_area" : "area") || [], smo = pick(ecmMode ? "g_smooth" : "smooth") || [];
   document.getElementById("arealegend").hidden = !area.some(v => v !== null);
   document.getElementById("smolegend").hidden = !smo.some(v => v !== null);
+  const lrn = pick(ecmMode ? "g_learned" : "learned") || [];
+  document.getElementById("dllegend").hidden = !lrn.some(v => v !== null);
   if (!V || !adv.some(v => v !== null)) {
     info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם, אז אין על מה להיבחן 🌤️"
       : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. אנחנו אוספים נתונים בכל יום גשום ⏳";
@@ -572,6 +574,7 @@ function drawVerification() {
   line(on("gro") ? gro : none, "#0e9384", 2.5, [1.5, 4]);
   line(on("smo") ? smo : none, "#a15c07", 2, [10, 3, 2, 3]);
   line(on("area") ? area : none, "#dd2590", 2.5, [12, 5]);
+  line(on("dl") ? lrn : none, "#65a30d", 2.5, [8, 4]);
   if (on("adv")) line(adv, "#2563eb", 2.5);
   g.font = "600 11px Rubik, system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {
