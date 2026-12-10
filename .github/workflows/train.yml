@@ -1,0 +1,32 @@
+# Retrain the experimental learned nowcast (dl.py) on the archived radar frames and commit the new weights to main.
+# Run it from the Actions tab ("Run workflow"); only people with write access to the repository can. It also runs weekly.
+name: Train learned model
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 0"
+permissions:
+  contents: write
+concurrency:
+  group: train
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt && pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Get the radar archive
+        run: git clone --quiet --depth 1 --branch archive "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" archivedir
+      - run: python train_dl.py --archive archivedir --epochs 25
+      - name: Commit the new weights
+        run: |
+          git add model/dl.npz
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Retrain learned model"
+          git pull --quiet --rebase origin main && git push --quiet origin main
