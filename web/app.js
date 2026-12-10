@@ -127,30 +127,30 @@ function verdict(fc, now) {
   const thr = META.rain_mm, wet = r => r >= thr;
   const future = fc.filter(p => p.t >= now - 2);
   if (!future.length)
-    return { state: "none", label: "נתוני המכ\"ם לא עדכניים", big: "", detail: "התחזית האחרונה כבר לא מכסה את השעה הנוכחית. נסו לרענן בעוד כמה דקות.", sentence: "נתוני המכ\"ם לא עדכניים כרגע" };
+    return { state: "none", label: "😴 המכ\"ם קצת מנמנם", big: "רגע…", detail: "הנתונים האחרונים ישנים מדי בשביל תחזית. נסו לרענן עוד כמה דקות.", sentence: "נתוני המכ\"ם לא עדכניים כרגע" };
   if (future.every(p => isNaN(p.r)))
-    return { state: "none", label: "אין נתונים למקום הזה", big: "", detail: "הוא מחוץ לכיסוי המכ\"ם", sentence: "אין נתוני מכ\"ם למקום הזה" };
+    return { state: "none", label: "🛰️ מחוץ לטווח", big: "אין נתונים", detail: "המקום הזה רחוק מדי מהמכ\"ם. נסו מקום קרוב יותר.", sentence: "אין נתוני מכ\"ם למקום הזה" };
   const inMin = p => Math.max(0, Math.round(p.t - now));
-  const minsText = m => m <= 1 ? "עוד רגע" : `בעוד ${m} דק'`;
+  const minsText = m => m <= 1 ? "ממש עוד רגע" : `בעוד ${m} דק'`;
   if (wet(future[0].r)) {
     const stop = future.find(p => !wet(p.r));
-    if (!stop) return { state: "rain", label: "☔ יורד גשם", big: "בלי הפסקה", detail: "לא צפויה הפוגה בשעה וחצי הקרובות",
+    if (!stop) return { state: "rain", label: "☔ יורד עכשיו", big: "אין הפוגה באופק", detail: "נראה שהגשם נשאר איתנו לפחות שעה וחצי. מטרייה, מגפיים ותה חם ☕",
                         sentence: "יורד גשם, ולא צפויה הפסקה בשעה וחצי הקרובות" };
     const back = future.find(p => p.t > stop.t && wet(p.r));
     const last = future[future.length - 1];
     const detail = `בערך ב־${hhmm(stop.t)}. ` + (back
-      ? `אחר כך יהיו כ־${back.t - stop.t} דקות בלי גשם (עד ${hhmm(back.t)}). אם צריך לצאת מהבית, זה החלון.`
-      : `ואחר כך יבש לפחות עד ${hhmm(last.t)}.`);
-    return { state: "rain", label: "☔ יורד גשם. הוא ייפסק", big: minsText(inMin(stop)), detail,
+      ? `אחר כך יש חלון יבש של כ־${back.t - stop.t} דק' (עד ${hhmm(back.t)}) – זה הזמן לצאת 🏃`
+      : `ואז יבש לפחות עד ${hhmm(last.t)} 🎉`);
+    return { state: "rain", label: "☔ יורד עכשיו · ההפוגה מתקרבת", big: minsText(inMin(stop)), detail,
              sentence: `יורד גשם. צפוי להיפסק בעוד כ־${inMin(stop)} דקות (${hhmm(stop.t)})` + (back ? `, וחוזר בערך ב־${hhmm(back.t)}` : "") };
   }
   const next = future.find(p => wet(p.r));
-  if (!next) return { state: "dry", label: "☀️ יבש", big: "בלי גשם", detail: "לא צפוי גשם בשעה וחצי הקרובות",
+  if (!next) return { state: "dry", label: "☀️ יבש עכשיו", big: "שקט באופק", detail: "לא רואים גשם בשעה וחצי הקרובות. אפשר לצאת בראש שקט 😎",
                       sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
-  return { state: "dry", label: "☀️ יבש עכשיו. הגשם יתחיל", big: minsText(inMin(next)),
+  return { state: "dry", label: "🌤️ יבש עכשיו · גשם בדרך", big: minsText(inMin(next)),
            detail: `בערך ב־${hhmm(next.t)}. ` + (inMin(next) >= 15
-             ? `יש בערך ${inMin(next)} דקות בלי גשם: אם צריך לצאת מהבית, עדיף עכשיו.`
-             : `נשארו רק כ־${inMin(next)} דקות בלי גשם: ליציאה קצרה כדאי למהר, אחרת עדיף לחכות להפוגה.`),
+             ? `יש לכם כ־${inMin(next)} דק' יבשות – אם צריך לצאת, עכשיו זה הזמן 🏃`
+             : `נשארו רק כ־${inMin(next)} דק': ליציאה קצרה – רוצו! אחרת עדיף לחכות להפוגה ☕`),
            sentence: `יבש עכשיו. גשם צפוי בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})` };
 }
 
@@ -159,8 +159,8 @@ function chances(fc, now) {
   const pick = mins => fc.find(p => p.t >= now + mins - 2);
   const pct = p => p && !isNaN(p.p) ? `${Math.round(p.p * 100)}%` : null;
   const parts = [[15, "רבע שעה"], [30, "חצי שעה"], [60, "שעה"]]
-    .map(([m, name]) => { const v = pct(pick(m)); return v && `${name}: ${v}`; }).filter(Boolean);
-  return parts.length ? "סיכוי לגשם בעוד " + parts.join(" · ") : "";
+    .map(([m, name]) => { const v = pct(pick(m)); return v && `<span class="chip">${name} <b>${v}</b></span>`; }).filter(Boolean);
+  return parts.length ? `<span class="chips-title">סיכוי לגשם בעוד</span>` + parts.join("") : "";
 }
 
 function draw(obs, fc, now) {
@@ -176,30 +176,33 @@ function draw(obs, fc, now) {
   // x runs right-to-left for Hebrew readers? keep time left-to-right like a clock axis
   const xv = t => pad.l + (t - t0) / (t1 - t0) * (W - pad.l - pad.r);
   const bw = Math.max(3, (W - pad.l - pad.r) / pts.length - 2);
-  g.font = "11px system-ui"; g.fillStyle = "#667085"; g.textAlign = "center";
+  g.font = "11px Rubik, system-ui"; g.fillStyle = "#667085"; g.textAlign = "center";
   pts.forEach((p, i) => {
     if (!isNaN(p.r)) {
-      g.fillStyle = p.past ? "#98a2b3" : (p.r >= META.rain_mm ? "#1f78d1" : "#b7dcc6");
+      g.fillStyle = p.past ? "#cbd5e1" : (p.r >= META.rain_mm ? "#2563eb" : "#bbf7d0");
       const top = yv(Math.max(p.r, 0.03));
-      g.fillRect(xv(p.t) - bw / 2, top, bw, H - pad.b - top);
+      g.beginPath();
+      if (g.roundRect) g.roundRect(xv(p.t) - bw / 2, top, bw, H - pad.b - top, [Math.min(3, bw / 2), Math.min(3, bw / 2), 0, 0]);
+      else g.rect(xv(p.t) - bw / 2, top, bw, H - pad.b - top);
+      g.fill();
     }
     if (i % 3 === 0) { g.fillStyle = "#667085"; g.fillText(hhmm(p.t), xv(p.t), H - 6); }
   });
   g.strokeStyle = "#1d2330"; g.setLineDash([4, 3]); g.beginPath();
   g.moveTo(pad.l, yv(META.rain_mm)); g.lineTo(W - pad.r, yv(META.rain_mm)); g.stroke(); g.setLineDash([]);
   if (now >= t0 && now <= t1) {
-    g.strokeStyle = "#d92d20"; g.beginPath(); g.moveTo(xv(now), pad.t); g.lineTo(xv(now), H - pad.b); g.stroke();
-    g.fillStyle = "#d92d20"; g.fillText("עכשיו", xv(now), pad.t + 9);
+    g.strokeStyle = "#ef4444"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(xv(now), pad.t + 12); g.lineTo(xv(now), H - pad.b); g.stroke(); g.lineWidth = 1;
+    g.fillStyle = "#ef4444"; g.font = "600 11px Rubik, system-ui"; g.fillText("עכשיו", xv(now), pad.t + 9); g.font = "11px Rubik, system-ui";
   }
   // probability of rain (right axis 0–100%)
   const pv = p => H - pad.b - p * (H - pad.t - pad.b);
   const fp = fc.filter(p => !isNaN(p.p));
   if (fp.length > 1) {
-    g.strokeStyle = "#7a5af8"; g.lineWidth = 2; g.beginPath();
+    g.strokeStyle = "#7c3aed"; g.lineWidth = 2.5; g.lineJoin = "round"; g.beginPath();
     fp.forEach((p, i) => i ? g.lineTo(xv(p.t), pv(p.p)) : g.moveTo(xv(p.t), pv(p.p))); g.stroke(); g.lineWidth = 1;
-    g.fillStyle = "#5925dc"; g.textAlign = "center"; g.font = "bold 10px system-ui";
+    g.fillStyle = "#5b21b6"; g.textAlign = "center"; g.font = "600 10.5px Rubik, system-ui";
     fp.forEach((p, i) => { if (i % 3 === 0 && i) g.fillText(Math.round(p.p * 100) + "%", xv(p.t), Math.max(pad.t + 18, pv(p.p) - 5)); });
-    g.font = "11px system-ui"; g.textAlign = "left";
+    g.font = "11px Rubik, system-ui"; g.textAlign = "left";
     [0.5, 1].forEach(q => g.fillText(q * 100 + "%", W - pad.r + 3, pv(q) + 4));
   }
   g.textAlign = "right"; g.fillStyle = "#667085";
@@ -238,12 +241,15 @@ function update() {
   document.getElementById("label").textContent = v.label;
   document.getElementById("big").textContent = v.big;
   document.getElementById("detail").textContent = v.detail;
-  document.getElementById("chance").textContent = v.state === "none" ? "" : chances(fc, now);
+  document.getElementById("chance").innerHTML = v.state === "none" ? "" : chances(fc, now);
   const age = Math.round(now - last.time);
-  document.getElementById("sub").innerHTML = `<button id="refresh" title="בדיקה אם יש נתוני מכ&quot;ם חדשים">🔄 רענון</button> ` +
-    `<span class="note">מכ"ם מ־${hhmm(last.time)}` + (age > 25 ? ` <span class="stale">(לפני ${age} דקות – הנתונים לא עדכניים)</span>` : ` (לפני ${age} דקות)`) + "</span>";
+  document.getElementById("sub").innerHTML = (age > 25
+      ? `<span class="stale">⚠️ המכ"ם מ־${hhmm(last.time)}, לפני ${age} דק' – קצת ישן</span>`
+      : `<span>📡 מכ"ם מ־${hhmm(last.time)} · לפני ${age} דק'</span>`) +
+    ` <button id="refresh" title="בדיקה אם יש נתוני מכ&quot;ם חדשים">🔄 רענון</button>`;
   const k = kmh(point.lat, point.lon);
-  document.getElementById("motion").textContent = `הגשם כאן זז בכ־${k.spd.toFixed(0)} קמ"ש, מכיוון ${k.name} (${k.from.toFixed(0)}°).`;
+  document.getElementById("motion").textContent = k.spd < 3 ? "💨 הגשם אצלכם כמעט עומד במקום"
+    : `💨 הגשם אצלכם נוסע בכ־${k.spd.toFixed(0)} קמ"ש, ומגיע מ${k.name}`;
   draw(obs, fc, now);
   if (marker) marker.setLatLng([point.lat, point.lon]);
 }
@@ -296,8 +302,9 @@ function showFrame(i) {
   overlay.setOpacity(f.fc ? 0.6 : 0.75);
   document.getElementById("slider").value = i;
   const info = document.getElementById("frameinfo");
-  info.textContent = f.fc ? `תחזית ל־${hhmm(f.time)} (בעוד ${f.fc} דק' מהמכ"ם האחרון)` : `מכ"ם ${hhmm(f.time)}` + (i === FRAMES.length - 1 ? " (האחרון)" : "");
-  info.style.color = f.fc ? "#5925dc" : "";
+  const ago = FRAMES[FRAMES.length - 1].time - f.time;
+  info.textContent = f.fc ? `🔮 תחזית · ${hhmm(f.time)} (+${f.fc} דק')` : ago ? `⏪ לפני ${ago} דק' · ${hhmm(f.time)}` : `📡 המכ"ם האחרון · ${hhmm(f.time)}`;
+  info.className = f.fc ? "fc" : "";
 }
 
 function arrows() {
@@ -340,9 +347,9 @@ function redrawArrows() {
 function radarOff() {
   const last = META.radar_last ? ` (התמונה האחרונה: ${META.radar_last.slice(8, 10)}/${META.radar_last.slice(5, 7)} ${META.radar_last.slice(11, 16)})` : "";
   document.getElementById("hero").className = "card hero dry";
-  document.getElementById("label").textContent = "☀️ מכ\"ם הגשם כבוי עכשיו";
+  document.getElementById("label").textContent = "🏖️ המכ\"ם בחופשת קיץ";
   document.getElementById("big").textContent = "";
-  document.getElementById("detail").textContent = "השירות המטאורולוגי מפעיל אותו רק בעונת הגשמים. בקיץ כמעט אין גשם בארץ, ואין מה לחזות." + last;
+  document.getElementById("detail").textContent = "השירות המטאורולוגי מפעיל את מכ\"ם הגשם רק בעונת הגשמים, ובקיץ כמעט אין פה גשם. נתראה בחורף 🌧️" + last;
   document.getElementById("chart").style.display = "none";
   document.querySelector(".hero .legend").style.display = "none";
   document.getElementById("motion").textContent = "";
@@ -369,8 +376,8 @@ async function init() {
   const sl = document.getElementById("slider");
   sl.oninput = () => showFrame(+sl.value);
   document.getElementById("play").onclick = () => {
-    if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("play").textContent = "▶ הצג תנועה"; return; }
-    document.getElementById("play").textContent = "⏸ עצור"; track("play");
+    if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("play").textContent = "▶ הפעלה"; return; }
+    document.getElementById("play").textContent = "⏸ עצירה"; track("play");
     let i = 0; showFrame(0);
     playTimer = setInterval(() => { i = (i + 1) % mapFrames().length; showFrame(i); }, 450);
   };
@@ -384,20 +391,20 @@ async function init() {
   try { if (navigator.permissions) state = (await navigator.permissions.query({ name: "geolocation" })).state; } catch (e) {}
   document.getElementById("askloc").onclick = () => {
     track("ask_locate");
-    document.getElementById("askmsg").textContent = "מאתר…";
-    locateMe(true).then(ok => { if (!ok) showAsk("לא התקבל מיקום (אולי הגישה למיקום חסומה בהגדרות הדפדפן). אפשר לבחור מקום במפה."); });
+    document.getElementById("askmsg").textContent = "🛰️ מאתרים…";
+    locateMe(true).then(ok => { if (!ok) showAsk("לא קיבלנו מיקום (אולי הוא חסום בהגדרות הדפדפן). אין בעיה – אפשר לבחור על המפה 👇"); });
   };
   document.getElementById("askmap").onclick = () => {
     track("ask_map");
-    document.getElementById("askmsg").textContent = "לחצו על המקום שלכם במפה 👇";
+    document.getElementById("askmsg").textContent = "👇 לחצו על המקום שלכם במפה";
     document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "center" });
   };
   if (granted) {
-    document.getElementById("where").textContent = "📍 מאתר את המיקום שלך…";
-    document.getElementById("label").textContent = "רגע, מאתר את המיקום שלך…";
-    if (!(await locateMe(true))) { if (hasSaved) update(); else showAsk("לא הצלחתי לקבל את המיקום. נסו שוב או בחרו מקום במפה."); }
+    document.getElementById("where").textContent = "מאתרים…";
+    document.getElementById("label").textContent = "🛰️ מחפשים אתכם על המפה…";
+    if (!(await locateMe(true))) { if (hasSaved) update(); else showAsk("לא הצלחנו לקבל את המיקום. נסו שוב, או בחרו על המפה 👇"); }
   } else if (hasSaved) update();
-  else showAsk(state === "denied" ? "הגישה למיקום חסומה בהגדרות הדפדפן, אז אפשר לבחור מקום במפה." : "");
+  else showAsk(state === "denied" ? "המיקום חסום בהגדרות הדפדפן – אפשר לבחור על המפה 👇" : "");
   setInterval(update, 60000);
   window.addEventListener("resize", update);
   // fetch newer radar data while the page stays open, and when coming back to it
@@ -413,7 +420,7 @@ document.addEventListener("click", async e => {
   const before = META.frames[META.frames.length - 1].time;
   await refreshData();
   const b2 = document.getElementById("refresh");      // update() redraws the line
-  if (b2 && META.frames[META.frames.length - 1].time === before) { b2.textContent = "✓ אין חדש"; setTimeout(update, 2500); }
+  if (b2 && META.frames[META.frames.length - 1].time === before) { b2.textContent = "✓ אין עדיין חדש"; setTimeout(update, 2500); }
 });
 async function refreshData() {
   if (refreshing || !META) return;
@@ -432,7 +439,7 @@ async function refreshData() {
   } catch (e) { console.error(e); } finally { refreshing = false; }
 }
 
-init().catch(e => { document.getElementById("label").textContent = "שגיאה בטעינת הנתונים"; console.error(e); });
+init().catch(e => { document.getElementById("label").textContent = "😵 משהו השתבש בטעינה. נסו לרענן את הדף"; console.error(e); });
 
 // ---- install as an app (PWA) ----
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.error);
@@ -464,6 +471,8 @@ function verData() {
   if (verPeriod === "recent") return META.verification;
   return META.stats && META.stats[verPeriod];
 }
+document.getElementById("verdetails")?.addEventListener("toggle", e => { if (e.target.open && typeof drawVerification === "function") { drawVerification(); track("open_accuracy"); } });
+
 // which lines of the accuracy chart are shown; experiments start hidden. Remembered on this device.
 const DEFAULT_LINES = ["adv", "per", "ecm"];
 const SHOWN = new Set((() => { try { return JSON.parse(localStorage.getItem("lines")) || DEFAULT_LINES; } catch (e) { return DEFAULT_LINES; } })());
@@ -496,17 +505,17 @@ function drawVerification() {
   document.getElementById("arealegend").hidden = !area.some(v => v !== null);
   document.getElementById("smolegend").hidden = !smo.some(v => v !== null);
   if (!V || !adv.some(v => v !== null)) {
-    info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם באזור המכ\"ם (או שהמכ\"ם כבוי), אז אין מה לבדוק."
-      : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. התוצאות נשמרות מהיום והלאה, כל עוד המכ\"ם פעיל.";
+    info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם, אז אין על מה להיבחן 🌤️"
+      : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. אנחנו אוספים נתונים בכל יום גשום ⏳";
     return;
   }
   const when = verPeriod === "recent" ? `נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}`
              : verPeriod === "today" ? "היום" : `מ־${V.from.split("-").reverse().join("/")}`;
-  info.innerHTML = `${when}: ${ecmMode ? V.nwp_forecasts : V.forecasts} תחזיות שנבדקו מול מה שהמכ"ם הראה אחר כך.<br>` +
+  info.innerHTML = `${when}: בדקנו ${ecmMode ? V.nwp_forecasts : V.forecasts} תחזיות מול מה שהמכ"ם הראה בפועל.<br>` +
     `<b>${METRIC_TEXT[verMetric][0]}</b> = ${METRIC_TEXT[verMetric][1]}`;
   const pad = { l: 40, r: 16, t: 12, b: 34 }, L = V.leads, maxL = L[L.length - 1];
   const xv = t => pad.l + t / maxL * (W - pad.l - pad.r), yv = p => H - pad.b - p / 100 * (H - pad.t - pad.b);
-  g.font = "11px system-ui"; g.fillStyle = "#667085"; g.strokeStyle = "#e4e7ec"; g.lineWidth = 1;
+  g.font = "11px Rubik, system-ui"; g.fillStyle = "#667085"; g.strokeStyle = "#e4e7ec"; g.lineWidth = 1;
   g.textAlign = "right";
   for (let p = 0; p <= 100; p += 25) { g.beginPath(); g.moveTo(pad.l, yv(p)); g.lineTo(W - pad.r, yv(p)); g.stroke(); g.fillText(p + "%", pad.l - 6, yv(p) + 4); }
   g.textAlign = "center";
@@ -521,18 +530,18 @@ function drawVerification() {
   };
   const on = k => SHOWN.has(k), none = [];
   document.querySelectorAll(".legend .tog").forEach(el => el.classList.toggle("off", !on(el.dataset.line)));
-  line(on("per") ? per : none, "#98a2b3", 2);
+  line(on("per") ? per : none, "#94a3b8", 2);
   if (ecmMode && on("ecm")) line(ecm, "#e8710a", 2.5);
   line(on("dec") ? dec : none, "#6941c6", 2, [6, 4]);
   line(on("gro") ? gro : none, "#0e9384", 2.5, [1.5, 4]);
   line(on("smo") ? smo : none, "#a15c07", 2, [10, 3, 2, 3]);
   line(on("area") ? area : none, "#dd2590", 2.5, [12, 5]);
-  if (on("adv")) line(adv, "#1f78d1", 2.5);
-  g.font = "bold 11px system-ui";
+  if (on("adv")) line(adv, "#2563eb", 2.5);
+  g.font = "600 11px Rubik, system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {
     const a = on("adv") ? adv[i] : null, p = ecmMode ? (on("ecm") ? ecm[i] : null) : (on("per") ? per[i] : null); if (a == null) return;   // label ours and the strongest rival
     const aAbove = p == null || a >= p;
-    g.fillStyle = "#1f78d1"; g.fillText(a.toFixed(0) + "%", xv(L[i]), yv(a) + (aAbove ? -8 : 16));
+    g.fillStyle = "#2563eb"; g.fillText(a.toFixed(0) + "%", xv(L[i]), yv(a) + (aAbove ? -8 : 16));
     if (p != null) { g.fillStyle = ecmMode ? "#e8710a" : "#667085"; g.fillText(p.toFixed(0) + "%", xv(L[i]), yv(p) + (aAbove ? 16 : -8)); }
   });
 }
@@ -552,7 +561,7 @@ window.addEventListener("resize", () => META && drawVerification());
   const text = () => {
     const v = window.lastSentence;
     const now = v && !point.name.startsWith("מאתר") ? `${point.name}: ${v}\n\n` : "";
-    return `${now}☔ הפוגשם – מתי תהיה הפוגה בגשם? תחזית לחצי השעה הקרובה לפי תנועת הגשם במכ"ם.\nאפשר גם להתקין כאפליקציה:\n${URL_}`;
+    return `${now}☔ הפוגשם – אומר לכם מתי הגשם עוצר (ומתי הוא חוזר), לפי המכ"ם בזמן אמת.\nשווה לשמור:\n${URL_}`;
   };
   const refresh = () => { a.href = "https://wa.me/?text=" + encodeURIComponent(text()); };
   a.addEventListener("click", () => track("share_whatsapp"));
@@ -584,7 +593,7 @@ function locateMe(auto) {
       point = { lat: p.coords.latitude, lon: p.coords.longitude, name: "המיקום שלי" };
       stopAsking();
       map.setView([point.lat, point.lon], 10); update(); nameThePoint(point); resolve(true);
-    }, () => { if (!auto) alert("לא הצלחתי לקבל מיקום"); resolve(false); },
+    }, () => { if (!auto) alert("לא הצלחנו לקבל את המיקום. אפשר ללחוץ על המפה במקום 🙂"); resolve(false); },
     { timeout: auto ? 8000 : 20000, maximumAge: 5 * 60000 });
   });
 }
@@ -611,7 +620,7 @@ async function nameThePoint(p) {
     e.preventDefault();
     const msg = document.getElementById("cmsg").value.trim(), mail = document.getElementById("cmail").value.trim();
     if (!msg) return;
-    send.disabled = true; status.textContent = "שולח…";
+    send.disabled = true; status.textContent = "שולחים… ✈️";
     try {
       const body = { access_key: KEY, subject: "הפוגשם – פנייה מהאתר", from_name: "הפוגשם",
                      message: msg, "מקום שנבחר": point.name, botcheck: "" };
@@ -621,11 +630,11 @@ async function nameThePoint(p) {
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.success) throw new Error(j.message || r.status);
-      status.textContent = "✓ נשלח, תודה!"; track("contact_sent");
+      status.textContent = "✓ הגיע! תודה 🙏"; track("contact_sent");
       document.getElementById("cmsg").value = "";
       setTimeout(() => dlg.close(), 1500);
     } catch (err) {
-      console.error(err); status.textContent = "השליחה לא הצליחה, נסו שוב מאוחר יותר."; send.disabled = false;
+      console.error(err); status.textContent = "אופס, השליחה לא הצליחה. נסו שוב עוד מעט."; send.disabled = false;
     }
   });
 })();

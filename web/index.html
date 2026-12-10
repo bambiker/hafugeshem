@@ -27,97 +27,164 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="הפוגשם">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e4e7ec; --rain:#1f78d1; --dry:#2e9e5b; --past:#98a2b3; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Rubik,Arial,sans-serif; background:var(--bg); color:var(--ink); }
-  header { padding:14px 18px 6px; }
-  h1 { margin:0; font-size:22px; }
-  header p { margin:4px 0 0; color:var(--muted); font-size:14px; }
-  main { display:grid; grid-template-columns: minmax(0,1.3fr) minmax(320px,1fr); gap:14px; padding:10px 18px 18px; }
-  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
-  #map { height:min(60vh,560px); border-radius:12px; border:1px solid var(--line); }
-  .hero { grid-column:1/-1; transition:background .3s; }
-  .hero.rain { background:linear-gradient(135deg,#e8f1fc,#fff 70%); border-color:#b9d4f3; }
-  .heroGrid[hidden], #ask[hidden] { display:none; }
-  .hero.ask { background:linear-gradient(135deg,#eef4ff,#fff 70%); border-color:#b2ccff; }
-  .hero.dry { background:linear-gradient(135deg,#e7f6ed,#fff 70%); border-color:#b7dcc6; }
-  .heroGrid { display:grid; grid-template-columns:minmax(260px,1fr) minmax(0,1.6fr); gap:18px; align-items:center; }
-  @media (max-width: 860px) { .heroGrid { grid-template-columns:1fr; gap:8px; } }
-  #label { font-size:18px; font-weight:600; }
-  #big { font-size:36px; font-weight:800; line-height:1.1; margin:0 0 2px; }
-  .rain #big { color:#1865b3; } .dry #big { color:#237a47; }
-  #detail { font-size:15px; margin-bottom:2px; }
-  #chance { font-size:14px; color:#5925dc; font-weight:600; margin-bottom:4px; }
-  #contactdlg { border:1px solid var(--line); border-radius:12px; padding:16px; width:min(440px,92vw); }
-  #contactdlg::backdrop { background:rgba(16,24,40,.45); }
-  #contactdlg label { display:block; font-size:14px; margin-top:8px; }
-  #contactdlg textarea, #contactdlg input { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; margin-top:4px; }
-  button.primary { background:#1f78d1; color:#fff; border-color:#1f78d1; font-weight:600; }
-  #refresh { font-size:12px; padding:2px 8px; margin-inline-end:4px; }
-  #sub { color:var(--muted); font-size:14px; margin-bottom:10px; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
-  button { font:inherit; font-size:14px; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
-  button:hover { background:#f2f4f7; }
-  #where { font-weight:600; }
-  #chart { width:100%; height:170px; display:block; }
-  .legend { display:flex; gap:14px; font-size:13px; color:var(--muted); margin-top:6px; flex-wrap:wrap; }
-  .legend .tog { cursor:pointer; user-select:none; padding:2px 6px; border-radius:6px; border:1px solid var(--line); background:#fff; }
-  .legend .tog.off { opacity:.45; text-decoration:line-through; background:transparent; }
-  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-inline-end:4px; vertical-align:middle; }
-  #frameinfo { font-size:13px; color:var(--muted); }
-  .note { font-size:12.5px; color:var(--muted); margin-top:12px; line-height:1.5; }
-  .stale { color:#b54708; font-weight:600; }
-  input[type=range] { width:160px; }
-  header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
-  #install { background:#1f78d1; color:#fff; border-color:#1f78d1; font-weight:600; white-space:nowrap; }
-  #install:hover { background:#1865b3; }
-  #install[hidden] { display:none; }
-  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
-  .seg button { border:0; border-radius:0; border-inline-start:1px solid var(--line); padding:5px 10px; font-size:13px; }
-  .seg button:first-child { border-inline-start:0; }
-  .seg button.on { background:#1f78d1; color:#fff; }
-  .btn { font-size:14px; padding:7px 12px; border-radius:8px; text-decoration:none; white-space:nowrap; font-weight:600; }
-  .wa { background:#25d366; color:#fff; border:1px solid #25d366; }
-  .wa:hover { background:#1ebe5b; }
-  @media (max-width: 560px) {
-    header { flex-direction:column; gap:6px; padding:8px 12px 2px; }
-    h1 { font-size:19px; } header p { font-size:12.5px; margin-top:2px; }
-    header .row { width:100%; } header .row > * { flex:1; text-align:center; font-size:13px; padding:6px 8px; }
-    main { padding:6px 10px 12px; gap:10px; }
-    .hero { padding:10px 12px; }
-    #where { font-size:15px; } #locate { font-size:13px; padding:4px 10px; }
-    .heroGrid { gap:2px; }
-    #label { font-size:15px; display:inline; } #big { font-size:28px; display:inline; margin-inline-start:6px; }
-    #detail { font-size:14px; margin-top:2px; } #sub .note { font-size:12px; }
-    #chart { height:145px; }
-    .hero .legend { margin-top:2px; font-size:12px; gap:10px; }
+  :root {
+    --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --card:#fff; --bg:#eef3f9;
+    --rain:#2563eb; --rain-d:#1d4ed8; --dry:#16a34a; --dry-d:#15803d; --past:#cbd5e1; --prob:#7c3aed; --warn:#c2410c;
+    --r:20px; --shadow:0 1px 2px rgba(15,23,42,.05), 0 8px 24px rgba(15,23,42,.06);
   }
-  #ioshelp { position:fixed; inset:auto 12px 12px 12px; background:#1d2330; color:#fff; padding:14px 16px; border-radius:12px;
-             font-size:15px; line-height:1.5; z-index:2000; box-shadow:0 6px 24px rgba(0,0,0,.25); }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; font-family:Rubik,system-ui,-apple-system,"Segoe UI",Arial,sans-serif; color:var(--ink);
+         background:linear-gradient(180deg,#dbe8f7 0,#eef3f9 320px,#f6f8fb 100%) fixed; }
+  a { color:var(--rain); }
+  button { font:inherit; font-size:14px; padding:8px 14px; border-radius:999px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer;
+           transition:transform .08s, background .15s, box-shadow .15s; }
+  button:hover { background:#f8fafc; }
+  button:active { transform:scale(.97); }
+  button.primary { background:var(--rain); border-color:var(--rain); color:#fff; font-weight:600; box-shadow:0 4px 14px rgba(37,99,235,.28); }
+  button.primary:hover { background:var(--rain-d); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .note { font-size:13px; color:var(--muted); line-height:1.55; }
+  .stale { color:var(--warn); font-weight:600; }
+
+  /* top bar */
+  header { max-width:1180px; margin:0 auto; padding:14px 18px 6px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .brand { display:flex; align-items:center; gap:10px; min-width:0; }
+  .logo { width:44px; height:44px; border-radius:14px; display:grid; place-items:center; font-size:24px; flex:none;
+          background:linear-gradient(145deg,#3b82f6,#1d4ed8); box-shadow:0 6px 16px rgba(29,78,216,.3); }
+  h1 { margin:0; font-size:22px; font-weight:800; letter-spacing:-.3px; }
+  .tag { margin:0; color:var(--muted); font-size:13.5px; }
+  .actions { display:flex; gap:8px; flex:none; }
+  .wa { display:inline-flex; align-items:center; gap:6px; background:#22c55e; color:#fff; border:0; padding:8px 14px; border-radius:999px;
+        font-weight:600; font-size:14px; text-decoration:none; box-shadow:0 4px 14px rgba(34,197,94,.3); }
+  .wa:hover { background:#16a34a; }
+  #install { font-weight:600; }
+  #install[hidden] { display:none; }
+
+  main { max-width:1180px; margin:0 auto; display:grid; grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr); gap:16px; padding:10px 18px 18px; }
+  @media (max-width:880px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border-radius:var(--r); padding:18px; box-shadow:var(--shadow); border:1px solid rgba(226,232,240,.8); }
+  .card h2 { margin:0; font-size:17px; font-weight:700; }
+
+  /* hero */
+  .hero { grid-column:1/-1; position:relative; overflow:hidden; transition:background .4s; padding:20px; }
+  .hero.rain { background:linear-gradient(150deg,#dbeafe 0,#eff6ff 45%,#fff 100%); }
+  .hero.dry  { background:linear-gradient(150deg,#fef3c7 0,#f0fdf4 50%,#fff 100%); }
+  .hero.ask  { background:linear-gradient(150deg,#e0e7ff 0,#f5f7ff 55%,#fff 100%); }
+  .placebar { display:flex; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+  #where { font-weight:700; font-size:16px; }
+  #where:not(:empty)::before { content:"📍 "; }
+  #locate { font-size:13px; padding:5px 12px; background:rgba(255,255,255,.7); }
+  .heroGrid { display:grid; grid-template-columns:minmax(260px,1fr) minmax(0,1.5fr); gap:22px; align-items:center; }
+  @media (max-width:880px) { .heroGrid { grid-template-columns:1fr; gap:10px; } }
+  .heroGrid[hidden], #ask[hidden] { display:none; }
+  #label { display:inline-block; font-size:14px; font-weight:600; padding:4px 12px; border-radius:999px; background:rgba(255,255,255,.75); margin-bottom:8px; }
+  #big { font-size:48px; font-weight:800; line-height:1.05; letter-spacing:-1px; margin:0 0 6px; }
+  .rain #big { color:var(--rain-d); } .dry #big { color:var(--dry-d); }
+  #detail { font-size:16.5px; line-height:1.5; margin-bottom:10px; }
+  #chance { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+  #chance:empty { display:none; }
+  .chips-title { font-size:13px; color:var(--prob); font-weight:600; margin-inline-end:2px; }
+  .chip { font-size:13px; padding:3px 10px; border-radius:999px; background:#f3e8ff; color:#5b21b6; }
+  .chip b { font-weight:700; }
+  #sub { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; color:var(--muted); }
+  #refresh { font-size:12.5px; padding:3px 10px; background:rgba(255,255,255,.8); }
+  #chart { width:100%; height:180px; display:block; }
+  .legend { display:flex; gap:12px; font-size:12.5px; color:var(--muted); margin-top:6px; flex-wrap:wrap; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:3px; margin-inline-end:4px; vertical-align:-1px; }
+
+  /* ask card */
+  #ask h2 { font-size:24px; font-weight:800; margin:0 0 6px; }
+  #ask p { font-size:16px; margin:0 0 14px; line-height:1.5; }
+  #askloc { font-size:16px; padding:12px 20px; }
+  #askmap { font-size:15px; padding:11px 18px; }
+  #askmsg { margin:10px 0 0; min-height:1em; }
+  #askmsg:empty { display:none; }
+
+  /* map */
+  .mapcard { padding:14px; }
+  .maphead { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:2px 4px 10px; flex-wrap:wrap; }
+  #frameinfo { font-size:13px; font-weight:600; padding:4px 10px; border-radius:999px; background:#f1f5f9; }
+  #frameinfo.fc { background:#f3e8ff; color:#5b21b6; }
+  #map { height:min(58vh,540px); border-radius:14px; }
+  .player { display:flex; align-items:center; gap:12px; margin-top:12px; }
+  #play { flex:none; font-weight:600; }
+  #slider { flex:1; accent-color:var(--rain); height:28px; }
+  .maphint { margin:8px 4px 0; }
+
+  /* side card */
+  #motion { font-size:16px; font-weight:600; margin-bottom:8px; line-height:1.45; }
+  .tips { margin:0; padding:0; list-style:none; display:grid; gap:8px; }
+  .tips li { display:flex; gap:8px; font-size:14px; color:#334155; line-height:1.5; }
+
+  /* accuracy */
+  details.card { grid-column:1/-1; padding:0; }
+  details.card > summary { list-style:none; cursor:pointer; padding:16px 18px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  details.card > summary::-webkit-details-marker { display:none; }
+  details.card > summary .chev { transition:transform .2s; color:var(--muted); }
+  details[open].card > summary .chev { transform:rotate(180deg); }
+  .verbody { padding:0 18px 18px; }
+  .seg { display:inline-flex; background:#f1f5f9; border-radius:999px; padding:3px; gap:2px; }
+  .seg button { border:0; background:transparent; padding:5px 12px; font-size:13px; }
+  .seg button.on { background:#fff; color:var(--rain-d); font-weight:600; box-shadow:0 1px 3px rgba(15,23,42,.12); }
+  .legend .tog { cursor:pointer; user-select:none; padding:3px 9px; border-radius:999px; border:1px solid var(--line); background:#fff; }
+  .legend .tog.off { opacity:.45; text-decoration:line-through; background:transparent; }
+
+  footer { max-width:1180px; margin:0 auto; padding:4px 18px 28px; text-align:center; }
+  footer button { background:transparent; border:0; color:var(--rain); padding:2px 4px; font-size:13px; text-decoration:underline; }
+
+  /* dialogs */
+  #contactdlg { border:0; border-radius:var(--r); padding:20px; width:min(440px,92vw); box-shadow:0 20px 60px rgba(15,23,42,.25); }
+  #contactdlg::backdrop { background:rgba(15,23,42,.45); backdrop-filter:blur(2px); }
+  #contactdlg label { display:block; font-size:14px; margin-top:10px; font-weight:500; }
+  #contactdlg textarea, #contactdlg input { width:100%; font:inherit; padding:10px; border:1px solid var(--line); border-radius:12px; margin-top:4px; }
+  #ioshelp { position:fixed; inset:auto 12px 12px 12px; background:#0f172a; color:#fff; padding:16px 18px; border-radius:16px;
+             font-size:15px; line-height:1.55; z-index:2000; box-shadow:0 10px 30px rgba(0,0,0,.3); }
   #ioshelp[hidden] { display:none; }
-  #ioshelp button { margin-top:8px; }
+  #ioshelp button { margin-top:10px; }
+
+  @media (max-width:560px) {
+    header { padding:10px 12px 2px; }
+    .logo { width:38px; height:38px; font-size:20px; border-radius:12px; }
+    h1 { font-size:19px; } .tag { font-size:12.5px; }
+    .wa, #install { padding:7px 11px; font-size:13px; }
+    .wa .long, #install .long { display:none; }
+    main { padding:6px 10px 14px; gap:12px; }
+    .card { padding:14px; } .hero { padding:16px 14px; }
+    #big { font-size:40px; } #detail { font-size:15.5px; }
+    #chart { height:150px; }
+    #ask h2 { font-size:21px; }
+    #map { height:52vh; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <div>
-    <h1>הפוגשם ☔</h1>
-    <p>מתי תהיה הפוגה בגשם?</p>
+  <div class="brand">
+    <div class="logo" aria-hidden="true">☔</div>
+    <div>
+      <h1>הפוגשם</h1>
+      <p class="tag">מתי תהיה הפוגה בגשם?</p>
+    </div>
   </div>
-  <div class="row" style="margin:0;flex-wrap:nowrap">
-    <a id="whatsapp" class="btn wa" target="_blank" rel="noopener">💬 שליחה לחברים בווטסאפ</a>
-    <button id="install" hidden>📲 התקנה כאפליקציה</button>
+  <div class="actions">
+    <a id="whatsapp" class="wa" target="_blank" rel="noopener" aria-label="שיתוף בווטסאפ">💬 <span>שיתוף</span><span class="long">&nbsp;לחברים</span></a>
+    <button id="install" hidden>📲 <span>התקנה</span><span class="long">&nbsp;כאפליקציה</span></button>
   </div>
 </header>
+
 <dialog id="contactdlg">
   <form id="contactform" method="dialog">
-    <h2 style="margin:0 0 8px;font-size:18px">צור קשר</h2>
-    <label>ההודעה שלך<br><textarea id="cmsg" required rows="5" maxlength="3000"></textarea></label>
-    <label>מייל לתשובה (לא חובה)<br><input id="cmail" type="email" dir="ltr" autocomplete="email"></label>
-    <div class="row" style="margin:10px 0 0">
+    <h2 style="margin:0 0 4px;font-size:20px">כתבו לנו ✉️</h2>
+    <div class="note">רעיון, באג, או סתם תודה – הכול מתקבל בשמחה.</div>
+    <label>מה על הלב?<textarea id="cmsg" required rows="5" maxlength="3000"></textarea></label>
+    <label>מייל לתשובה (לא חובה)<input id="cmail" type="email" dir="ltr" autocomplete="email"></label>
+    <div class="row" style="margin:14px 0 0">
       <button id="csend" type="submit" class="primary">שליחה</button>
       <button type="button" id="cclose">ביטול</button>
       <span id="cstatus" class="note"></span>
@@ -125,28 +192,29 @@
   </form>
 </dialog>
 <div id="ioshelp" hidden>
-  כדי להתקין באייפון: לוחצים על כפתור השיתוף <b>⎙</b> בתחתית Safari, ובוחרים <b>"הוספה למסך הבית"</b>.
-  <div><button id="ioshelp-close">הבנתי</button></div>
+  להתקנה באייפון: לוחצים על כפתור השיתוף <b>⎙</b> בתחתית Safari, ובוחרים <b>"הוספה למסך הבית"</b>. זהו, יש לכם אפליקציה 🎉
+  <div><button id="ioshelp-close">סגירה</button></div>
 </div>
+
 <main>
   <section id="hero" class="card hero">
-    <div class="row" style="margin-bottom:4px">
+    <div class="placebar">
       <span id="where"></span>
-      <button id="locate">📍 המיקום שלי</button>
+      <button id="locate">📍 למיקום שלי</button>
     </div>
     <div id="ask" hidden>
-      <div style="font-size:20px;font-weight:700;margin-bottom:6px">מתי תהיה הפוגה בגשם אצלכם?</div>
-      <div style="font-size:15px;margin-bottom:10px">כדי לחשב את התחזית למקום שבו אתם נמצאים, צריך את המיקום שלכם. הדפדפן ישאל אם לאשר.</div>
+      <h2>איפה אתם? 📍</h2>
+      <p>כדי להגיד לכם מתי הגשם עוצר (ומתי הוא חוזר), צריך לדעת איפה אתם. הדפדפן יבקש אישור – זה רק בשביל התחזית.</p>
       <div class="row">
-        <button id="askloc" class="primary" style="font-size:16px;padding:10px 16px">📍 תחזית למיקום שלי</button>
-        <button id="askmap">🗺️ אבחר מקום במפה</button>
+        <button id="askloc" class="primary">📍 תחזית בשבילי</button>
+        <button id="askmap">🗺️ אבחר על המפה</button>
       </div>
-      <div id="askmsg" class="stale" style="margin-bottom:6px"></div>
-      <div class="note" style="margin-top:0">המיקום משמש רק לחישוב התחזית כאן במכשיר שלכם, ולזיהוי שם המקום דרך OpenStreetMap. הוא לא נשמר אצלנו.</div>
+      <div id="askmsg" class="stale"></div>
+      <div class="note" style="margin-top:12px">🔒 המיקום משמש רק לחישוב התחזית כאן במכשיר, ולזיהוי שם המקום דרך OpenStreetMap. אנחנו לא שומרים אותו.</div>
     </div>
     <div class="heroGrid">
       <div>
-        <div id="label">טוען נתוני מכ"ם…</div>
+        <div id="label">☁️ מושכים נתונים מהמכ"ם…</div>
         <div id="big"></div>
         <div id="detail"></div>
         <div id="chance"></div>
@@ -157,54 +225,64 @@
         <div class="legend">
           <span><span class="sw" style="background:var(--past)"></span>נמדד</span>
           <span><span class="sw" style="background:var(--rain)"></span>גשם צפוי</span>
-          <span><span class="sw" style="background:#b7dcc6"></span>יבש</span>
-          <span><span class="sw" style="background:#7a5af8"></span>סיכוי לגשם (%)</span>
-          <span>עמודות: מ"מ לשעה; קו מקווקו = סף גשם</span>
+          <span><span class="sw" style="background:#bbf7d0"></span>יבש</span>
+          <span><span class="sw" style="background:var(--prob)"></span>סיכוי לגשם</span>
         </div>
       </div>
     </div>
   </section>
-  <section>
-    <div id="map"></div>
-    <div class="row" style="margin-top:8px">
-      <button id="play">▶ הצג תנועה</button>
-      <input id="slider" type="range" min="0" max="6" value="6" dir="ltr">
+
+  <section class="card mapcard">
+    <div class="maphead">
+      <h2>🗺️ הגשם על המפה</h2>
       <span id="frameinfo"></span>
     </div>
-  </section>
-  <section class="card">
-    <div id="motion" style="font-weight:600;margin-bottom:6px"></div>
-    <div class="note" style="margin-top:0">
-      לחצו על המפה כדי לבחור מקום אחר. החיצים מראים לאן הגשם זז (חץ ארוך = מהיר).<br>
-      התחזית מדויקת בעיקר ל־15–30 הדקות הקרובות.<br>
-      מקור הנתונים: <a href="https://ims.gov.il/he/RadarSatellite" target="_blank" rel="noopener">מכ"ם השירות המטאורולוגי</a>.
-      <div style="margin-top:8px"><button id="contact">✉️ צור קשר</button></div>
+    <div id="map"></div>
+    <div class="player">
+      <button id="play">▶ הפעלה</button>
+      <input id="slider" type="range" min="0" max="6" value="6" dir="ltr" aria-label="זמן">
     </div>
+    <div class="note maphint">מהשעה וחצי האחרונה ועד שעה קדימה · לחצו על המפה כדי לבדוק מקום אחר</div>
   </section>
-  <section class="card" style="grid-column:1/-1">
-    <h2 style="margin:0 0 4px;font-size:18px">כמה התחזית צודקת?</h2>
-    <div class="row" style="margin:6px 0 4px">
-      <span class="seg" id="verperiod">
-        <button data-v="recent" class="on">שעתיים אחרונות</button><button data-v="today">היום</button><button data-v="week">7 ימים</button><button data-v="all">מאז ההתחלה</button>
-      </span>
-      <span class="seg" id="vermetric">
-        <button data-v="csi" class="on">הצלחה</button><button data-v="pod">גשם שתפסנו</button><button data-v="far">אזעקות שווא</button>
-      </span>
-    </div>
-    <div id="verinfo" class="note" style="margin:0 0 8px"></div>
-    <canvas id="verchart" style="width:100%;height:240px;display:block"></canvas>
-    <div class="legend">
-      <span class="tog" data-line="adv"><span class="sw" style="background:#1f78d1"></span>הפוגשם</span>
-      <span class="tog" data-line="per"><span class="sw" style="background:#98a2b3"></span>"מה שהיה הוא שיהיה"</span>
-      <span id="declegend" class="tog" data-line="dec" hidden><span class="sw" style="background:#6941c6"></span>ניסוי: החלשת תאים קטנים</span>
-      <span id="grolegend" class="tog" data-line="gro" hidden><span class="sw" style="background:#0e9384"></span>ניסוי: אזורי התחזקות והיחלשות</span>
-      <span id="arealegend" class="tog" data-line="area" hidden><span class="sw" style="background:#dd2590"></span>ניסוי: לפי השטח</span>
-      <span id="smolegend" class="tog" data-line="smo" hidden><span class="sw" style="background:#a15c07"></span>ניסוי: תנועה מוחלקת</span>
-      <span id="ecmlegend" class="tog" data-line="ecm"><span class="sw" style="background:#e8710a"></span>תחזית (ECMWF)</span>
-    </div>
-    <div class="note" style="margin-top:4px">לחצו על שם של קו כדי להציג או להסתיר אותו.</div>
+
+  <section class="card" style="align-self:start">
+    <div id="motion"></div>
+    <ul class="tips">
+      <li><span>➡️</span><span>החיצים מראים לאן הגשם נוסע. חץ ארוך = גשם ממהר.</span></li>
+      <li><span>🎯</span><span>הכי מדויק ל־15–30 הדקות הקרובות. אחרי זה זה יותר כיוון כללי מאשר שעון שוויצרי.</span></li>
+      <li><span>📡</span><span>הנתונים: <a href="https://ims.gov.il/he/RadarSatellite" target="_blank" rel="noopener">מכ"ם השירות המטאורולוגי</a>, מתעדכן כל 5 דקות.</span></li>
+    </ul>
   </section>
+
+  <details class="card" id="verdetails">
+    <summary><h2>📊 כמה אנחנו צודקים?</h2><span class="chev">▾</span></summary>
+    <div class="verbody">
+      <div class="row" style="margin:0 0 8px">
+        <span class="seg" id="verperiod">
+          <button data-v="recent" class="on">שעתיים</button><button data-v="today">היום</button><button data-v="week">7 ימים</button><button data-v="all">מההתחלה</button>
+        </span>
+        <span class="seg" id="vermetric">
+          <button data-v="csi" class="on">הצלחה</button><button data-v="pod">גשם שתפסנו</button><button data-v="far">אזעקות שווא</button>
+        </span>
+      </div>
+      <div id="verinfo" class="note" style="margin:0 0 8px"></div>
+      <canvas id="verchart" style="width:100%;height:240px;display:block"></canvas>
+      <div class="legend">
+        <span class="tog" data-line="adv"><span class="sw" style="background:#2563eb"></span>הפוגשם</span>
+        <span class="tog" data-line="per"><span class="sw" style="background:#94a3b8"></span>"מה שהיה הוא שיהיה"</span>
+        <span id="declegend" class="tog" data-line="dec" hidden><span class="sw" style="background:#6941c6"></span>ניסוי: החלשת תאים קטנים</span>
+        <span id="grolegend" class="tog" data-line="gro" hidden><span class="sw" style="background:#0e9384"></span>ניסוי: אזורי התחזקות והיחלשות</span>
+        <span id="arealegend" class="tog" data-line="area" hidden><span class="sw" style="background:#dd2590"></span>ניסוי: לפי השטח</span>
+        <span id="smolegend" class="tog" data-line="smo" hidden><span class="sw" style="background:#a15c07"></span>ניסוי: תנועה מוחלקת</span>
+        <span id="ecmlegend" class="tog" data-line="ecm"><span class="sw" style="background:#e8710a"></span>תחזית (ECMWF)</span>
+      </div>
+      <div class="note" style="margin-top:6px">לחצו על שם של קו כדי להציג או להסתיר אותו.</div>
+    </div>
+  </details>
 </main>
+<footer class="note">
+  נבנה לימים גשומים ☔ · <button id="contact">כתבו לנו</button>
+</footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="app.js"></script>
 </body>
