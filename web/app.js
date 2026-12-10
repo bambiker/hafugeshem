@@ -532,6 +532,16 @@ document.addEventListener("click", e => {
   drawVerification();
 });
 
+// lab mode only: which learned model the site is running now, and how it did in its own training test
+function labInfo() {
+  const d = LAB && META && META.learned_model; if (!d) return "";
+  const when = d.trained ? `${d.trained.slice(8, 10)}/${d.trained.slice(5, 7)} ${d.trained.slice(11, 16)}` : "?";
+  const v = d.validation || {}, at = L => v[L] ? `${L} דק': ${v[L][0]}% מול ${v[L][1]}%` : null;
+  const test = [15, 30, 60].map(at).filter(Boolean).join(" · ");
+  return `<br>🧪 <b>מודל הלמידה:</b> אומן ב־${when} על ${d.frames} תמונות מכ"ם (${d.periods} תקופות גשם, ${d.from.slice(8, 10)}/${d.from.slice(5, 7)}–${d.to.slice(8, 10)}/${d.to.slice(5, 7)}).` +
+    (test ? ` במבחן האימון (על תקופה שלא ראה), הלמידה מול הפוגשם: ${test}` : "");
+}
+
 function drawVerification() {
   const V = verData(), info = document.getElementById("verinfo");
   const c = document.getElementById("verchart"), dpr = window.devicePixelRatio || 1;
@@ -561,7 +571,7 @@ function drawVerification() {
   const when = verPeriod === "recent" ? `נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}`
              : verPeriod === "today" ? "היום" : `מ־${V.from.split("-").reverse().join("/")}`;
   info.innerHTML = `${when}: בדקנו ${ecmMode ? V.nwp_forecasts : V.forecasts} תחזיות מול מה שהמכ"ם הראה בפועל.<br>` +
-    `<b>${METRIC_TEXT[verMetric][0]}</b> = ${METRIC_TEXT[verMetric][1]}`;
+    `<b>${METRIC_TEXT[verMetric][0]}</b> = ${METRIC_TEXT[verMetric][1]}` + labInfo();
   const pad = { l: 40, r: 16, t: 12, b: 34 }, L = V.leads, maxL = L[L.length - 1];
   const xv = t => pad.l + t / maxL * (W - pad.l - pad.r), yv = p => H - pad.b - p / 100 * (H - pad.t - pad.b);
   g.font = "11px Rubik, system-ui"; g.fillStyle = "#667085"; g.strokeStyle = "#e4e7ec"; g.lineWidth = 1;

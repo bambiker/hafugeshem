@@ -364,6 +364,7 @@ if radar_active:
         "levels_mm": mm_levels,
         "colors": {str(mm): c for mm, c in n.CBAR},
         "rain_mm": m.RAIN_MM,
+        "learned_model": json.loads(DL.info) if DL.ok and DL.info else None,
         "motion": {
             "tile": m.TILE, "stride": m.STRIDE,
             "cy": [float(v) for v in cy], "cx": [float(v) for v in cx],

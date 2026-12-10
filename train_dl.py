@@ -9,6 +9,7 @@ plain advection forecast on the same cells. Then the final network is trained on
 """
 import argparse, glob, json, os, sys
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import numpy as np
 from PIL import Image
 import torch, torch.nn as nn
@@ -180,7 +181,7 @@ def main():
         arrs[f"w{k}"] = c.weight.detach().numpy().astype(np.float32); arrs[f"b{k}"] = c.bias.detach().numpy().astype(np.float32)
     info = json.dumps({"frames": len(frames), "samples": len(S), "periods": len(periods),
                        "from": min(frames).strftime("%Y-%m-%d %H:%M"), "to": max(frames).strftime("%Y-%m-%d %H:%M"),
-                       "trained": datetime.now().strftime("%Y-%m-%d %H:%M"), "validation": report})
+                       "trained": datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M"), "validation": report})
     np.savez(args.out, dil=np.array(Net.DIL), leads=np.array(dl.LEADS), thr=np.array(thr), info=info,
              scale=np.float32(net.scale.item()), adv_thr=np.float32(ADV_THR), **arrs)
     print("saved", args.out, "thresholds", thr)
