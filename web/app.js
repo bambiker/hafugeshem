@@ -295,18 +295,34 @@ function makeForecastFrames() {
   return out;
 }
 
+function timeline() {
+  // the bar under the slider: past frames grey, forecast frames purple, a red line at "now"
+  const tl = document.querySelector(".tl");
+  tl.style.setProperty("--past", FRAMES.length - 1);
+  tl.style.setProperty("--fut", FC_FRAMES.length);
+  document.getElementById("tlfut").hidden = !FC_FRAMES.length;
+}
+
 function setFrames() {
   FC_FRAMES = [];
   const sl = document.getElementById("slider"); sl.max = FRAMES.length - 1;
   showFrame(FRAMES.length - 1);
+  timeline();
   setTimeout(() => {          // after the page has drawn; ~0.3 s of work
     FC_FRAMES = makeForecastFrames();
     sl.max = mapFrames().length - 1;
     document.getElementById("slider").value = frameIdx;
+    timeline();
   }, 50);
 }
 
+function pulse() {
+  const info = document.getElementById("frameinfo");
+  info.classList.remove("pulse"); void info.offsetWidth; info.classList.add("pulse");
+}
+
 function showFrame(i) {
+  const was = mapFrames()[frameIdx];
   frameIdx = i;
   const f = mapFrames()[i];
   overlay.setUrl(f.url);
@@ -316,6 +332,7 @@ function showFrame(i) {
   const ago = FRAMES[FRAMES.length - 1].time - f.time;
   info.textContent = f.fc ? `🔮 תחזית · ${hhmm(f.time)} (+${f.fc} דק')` : ago ? `⏪ לפני ${ago} דק' · ${hhmm(f.time)}` : `📡 המכ"ם האחרון · ${hhmm(f.time)}`;
   info.className = f.fc ? "fc" : "";
+  if (was && !was.fc && f.fc) { info.textContent = `🔮 מכאן תחזית · ${hhmm(f.time)} (+${f.fc} דק')`; pulse(); }
 }
 
 function arrows() {
@@ -411,12 +428,31 @@ async function init() {
   try { if (localStorage.getItem("point")) map.setView([point.lat, point.lon], 9); } catch (e) {}
   const sl = document.getElementById("slider");
   sl.oninput = () => showFrame(+sl.value);
+  const stopPlay = () => { clearTimeout(playTimer); playTimer = null; document.getElementById("play").textContent = "▶ הפעלה"; };
   document.getElementById("play").onclick = () => {
-    if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("play").textContent = "▶ הפעלה"; return; }
+    if (playTimer) { stopPlay(); return; }
     document.getElementById("play").textContent = "⏸ עצירה"; track("play");
-    let i = 0; showFrame(0);
-    playTimer = setInterval(() => { i = (i + 1) % mapFrames().length; showFrame(i); }, 450);
+    // a slow beat at "now" and at the end, and a clear restart, so the switch to the forecast and the loop are easy to see
+    const tick = () => {
+      const n = mapFrames().length, now = FRAMES.length - 1;
+      let wait = 450;
+      if (frameIdx === now) wait = 1300;
+      if (frameIdx >= n - 1) {
+        const info = document.getElementById("frameinfo");
+        playTimer = setTimeout(() => { info.textContent = "🔁 מתחילים מחדש…"; info.className = ""; pulse();
+                                       playTimer = setTimeout(() => { showFrame(0); playTimer = setTimeout(tick, 700); }, 800); }, 1300);
+        return;
+      }
+      playTimer = setTimeout(() => { showFrame(frameIdx + 1); tick(); }, wait);
+    };
+    if (frameIdx >= mapFrames().length - 1) showFrame(0);
+    tick();
   };
+  const step = d => { if (playTimer) stopPlay(); track("step");
+                      showFrame(Math.max(0, Math.min(mapFrames().length - 1, frameIdx + d))); };
+  document.getElementById("back").onclick = () => step(-1);
+  document.getElementById("fwd").onclick = () => step(1);
+  sl.addEventListener("pointerdown", () => { if (playTimer) stopPlay(); });
   document.getElementById("locate").onclick = () => { track("locate"); locateMe(false); };
   setFrames();
   // with location permission already given, wait for the location instead of showing another place first

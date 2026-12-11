@@ -112,9 +112,22 @@
   .maphint-overlay { position:absolute; inset:0; z-index:1000; display:grid; place-items:center; pointer-events:none;
                      background:rgba(15,23,42,.45); color:#fff; font-size:17px; font-weight:600; opacity:0; transition:opacity .2s; }
   .maphint-overlay.on { opacity:1; }
-  .player { display:flex; align-items:center; gap:12px; margin-top:12px; }
-  #play { flex:none; font-weight:600; }
-  #slider { flex:1; accent-color:var(--rain); height:28px; }
+  .player { margin-top:12px; }
+  .track { min-width:0; }
+  #slider { width:100%; margin:0; accent-color:var(--rain); height:28px; display:block; }
+  .ctrls { display:flex; justify-content:center; gap:8px; margin-top:10px; }
+  #play { font-weight:600; min-width:110px; }
+  .step { direction:ltr; white-space:nowrap; font-weight:600; font-size:14px; color:#334155; display:inline-flex; align-items:center; gap:6px; }
+  .step span { font-size:20px; line-height:1; }
+  .step bdi { direction:rtl; unicode-bidi:isolate; }
+  .tl { display:flex; margin:2px 8px 0; font-size:11.5px; font-weight:600; }
+  .tl span { padding:2px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tl .past { flex:var(--past,19); background:#e2e8f0; color:#334155; border-radius:6px 0 0 6px; text-align:center; }
+  .tl .fut { flex:var(--fut,0); background:#ede9fe; color:#5b21b6; border-radius:0 6px 6px 0; text-align:center;
+             border-left:3px solid #dc2626; }
+  .tl .fut:empty, .tl .fut[hidden] { display:none; }
+  #frameinfo.pulse { animation:pulse .9s ease-out; }
+  @keyframes pulse { 0% { transform:scale(1.15); box-shadow:0 0 0 0 rgba(124,58,237,.5); } 100% { transform:scale(1); box-shadow:0 0 0 12px rgba(124,58,237,0); } }
   .maphint { margin:8px 4px 0; }
 
   /* side card */
@@ -229,8 +242,15 @@
     </div>
     <div id="map"></div>
     <div class="player">
-      <button id="play">▶ הפעלה</button>
-      <input id="slider" type="range" min="0" max="6" value="6" dir="ltr" aria-label="זמן">
+      <div class="track" dir="ltr">
+        <input id="slider" type="range" min="0" max="6" value="6" aria-label="זמן">
+        <div class="tl" aria-hidden="true"><span class="past">⏪ מה היה</span><span class="fut" id="tlfut">🔮 תחזית</span></div>
+      </div>
+      <div class="ctrls" dir="ltr">
+        <button id="back" class="step" aria-label="5 דקות אחורה"><span aria-hidden="true">‹</span><bdi>אחורה</bdi></button>
+        <button id="play" dir="rtl">▶ הפעלה</button>
+        <button id="fwd" class="step" aria-label="5 דקות קדימה"><bdi>קדימה</bdi><span aria-hidden="true">›</span></button>
+      </div>
     </div>
     <div class="note maphint">מהשעה וחצי האחרונה ועד שעה קדימה · לחצו על המפה כדי לבדוק מקום אחר</div>
   </section>
