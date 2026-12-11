@@ -22,7 +22,19 @@ jobs:
       - run: pip install -r requirements.txt && pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Get the radar archive
         run: git clone --quiet --depth 1 --branch archive "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" archivedir
-      - run: python train_dl.py --archive archivedir --epochs 25
+      - name: Anything new since the last training?
+        id: new
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import glob, json, os, numpy as np
+          last = max(("".join(p.split(os.sep)[-4:])[:-4] for p in glob.glob("archivedir/*/*/*/*.png")), default="")
+          try: to = json.loads(str(np.load("model/dl.npz")["info"]))["to"].replace("-", "").replace(" ", "").replace(":", "")
+          except Exception: to = ""
+          print("train=" + ("true" if last > to else "false"))
+          PY
+      # the weekly run skips weeks without new rain (and the whole summer); a manual run always trains
+      - if: steps.new.outputs.train == 'true' || github.event_name == 'workflow_dispatch'
+        run: python train_dl.py --archive archivedir --epochs 25
       - name: Commit the new weights
         run: |
           git add model/dl.npz

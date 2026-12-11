@@ -80,6 +80,7 @@ def box_mean(f, xs, ys, r=2):
 # area method: rain if the share of wet pixels within NB_R(lead) of the trajectory origin passes NB_T(lead)
 NB_R = {5: 2, 10: 4, 15: 6, 20: 6, 25: 8, 30: 10, 35: 10, 40: 13, 45: 16, 50: 20, 55: 25, 60: 30}
 NB_T = lambda lead: 0.4 if lead <= 15 else 0.3 if lead <= 35 else 0.2
+ARCHIVE_WET_FRAC = 0.001                    # the rule train_dl.py uses to skip dry origins
 SMOOTH_FRAMES, SMOOTH_PASSES = 13, 3       # smoothed motion: the last hour, smoothed more in space
 
 
@@ -317,16 +318,6 @@ if radar_active:
             lv[f >= v - 1e-6] = i
         return lv
 
-    # archive every raw frame (colour-level PNG, ~1-10 KB) for training a learned model later
-    arch = os.environ.get("ARCHIVE_DIR")
-    if arch:
-        added = 0
-        for t, f in allf:
-            fp = os.path.join(arch, f"{t:%Y/%m/%d}", f"{t:%H%M}.png")
-            if not os.path.exists(fp):
-                os.makedirs(os.path.dirname(fp), exist_ok=True)
-                Image.fromarray(levels(f), "L").save(fp, optimize=True); added += 1
-        print(f"archive: {added} new frames")
     # clean ground/sea clutter and streaks; learn fixed clutter from dry frames (saved hourly-ish, in the stats branch)
     clutter = declutter.Clutter(stats_dir, allf[-1][1].shape)
     for t, f in allf:
@@ -334,7 +325,21 @@ if radar_active:
     if getattr(clutter, "learned", 0) and (now_il.minute < 5 or clutter.n < 2):   # save about once an hour
         clutter.save()
     print(f"clutter: {clutter.n:.0f} dry frames (fading), {getattr(clutter, 'learned', 0)} new, {int(clutter.mask().sum())} px masked")
+    raw = allf
     allf = [(t, clutter.clean(f)) for t, f in allf]
+    # archive raw frames (colour-level PNG, ~1-10 KB) for training the learned model, but only around rain:
+    # a frame is kept when any frame of the current listing (~1h45) has rain after cleaning, so every rainy
+    # spell is saved with the hour or so of radar before and after it. Dry days add nothing.
+    arch = os.environ.get("ARCHIVE_DIR")
+    if arch:
+        wet = any((f >= m.RAIN_MM).mean() > ARCHIVE_WET_FRAC for _, f in allf)
+        added = 0
+        for t, f in (raw if wet else []):
+            fp = os.path.join(arch, f"{t:%Y/%m/%d}", f"{t:%H%M}.png")
+            if not os.path.exists(fp):
+                os.makedirs(os.path.dirname(fp), exist_ok=True)
+                Image.fromarray(levels(f), "L").save(fp, optimize=True); added += 1
+        print(f"archive: {added} new frames" + ("" if wet else " (no rain in the listing)"))
     prune_cache({os.path.basename(f["file_name"]) for f in items})
     fields = allf[-7:]       # the last 30 minutes, for the motion field
     U, V, ok, (cy, cx) = m.motion_field(fields)
