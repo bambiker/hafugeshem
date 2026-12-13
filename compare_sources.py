@@ -66,24 +66,32 @@ def main():
             groups.append([t])
     verify.DL.ok = False
     tot = {s: {k: verify.zero() for k in ("adv", "per", "nb")} for s in ("web", "raw")}
-    for group in groups:
-        end = group[-1] + timedelta(minutes=60)
-        span = [end - (23 - j) * FIVE for j in range(24)]
-        for s in tot:
+    by_day = {}
+    for s in tot:                                   # one source at a time: the motion cache is keyed by time only
+        m._PAIR.clear(); cache.clear()
+        for group in groups:
+            end = group[-1] + timedelta(minutes=60)
+            span = [end - (23 - j) * FIVE for j in range(24)]
             allf = [(t, frame(s, t)) for t in span if t in web and t in raw]
             for t0, c in verify.verify_each(allf, [], only=set(group)).items():
                 if c["complete"]:
+                    d = by_day.setdefault((s, t0.strftime("%Y-%m-%d")), verify.zero())
                     for k in tot[s]:
                         for i in range(12):
                             for j in range(3):
                                 tot[s][k][i][j] += c[k][i][j]
-        if len(cache) > 400:
-            cache.clear()
+                                if k == "adv":
+                                    d[i][j] += c[k][i][j]
+            if len(cache) > 400:
+                cache.clear()
     csi = lambda c: round(100 * c[0] / sum(c), 1) if sum(c) else None
     print(f"\n{len(origins)} forecasts. CSI at 5, 15, 30, 45, 60 minutes:")
     for k in ("adv", "per", "nb"):
         for s in ("web", "raw"):
             print(f"{k:4} {s}: {[csi(tot[s][k][i]) for i in (0, 2, 5, 8, 11)]}")
+    print("forecast (adv) at 15 minutes, per day:")
+    for d in sorted({d for _, d in by_day}):
+        print(" ", d, " ".join(f"{s} {csi(by_day[(s, d)][2])} ({sum(by_day[(s, d)][2])} cases)" for s in ("web", "raw") if (s, d) in by_day))
 
 
 if __name__ == "__main__":
