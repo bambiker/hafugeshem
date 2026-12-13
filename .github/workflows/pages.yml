@@ -55,6 +55,8 @@ jobs:
         env:
           RADAR_CACHE: radar_cache
           ARCHIVE_DIR: archivedir
+          IMS_USER: ${{ secrets.IMS_USER }}
+          IMS_PASS: ${{ secrets.IMS_PASS }}
       - name: Save the verification results
         run: |
           cd statsdir

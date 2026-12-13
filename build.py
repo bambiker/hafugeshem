@@ -18,6 +18,7 @@ import decay
 import declutter
 import growth
 import dl
+import imsdata
 
 IL = ZoneInfo("Asia/Jerusalem")
 LEADS = list(range(5, 61, 5))
@@ -46,13 +47,47 @@ built_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # ---------------- radar frames ----------------
-listing = json.loads(n.get(n.BASE + "/he/radar_satellite"))["data"]
-items = sorted([f for f in listing.get("types", {}).get("IMSRadar", []) or [] if f["file_name"].endswith("_0.png")],
-               key=lambda f: f["forecast_time"])
-flag_on = str(listing.get("rain_radar_is_active", "1")) != "0"
-newest = datetime.strptime(items[-1]["forecast_time"], "%Y-%m-%d %H:%M:%S") if items else None
+# Preferred: the raw rain-rate files on the IMS data site (needs IMS_USER/IMS_PASS; ~10 minutes sooner and exact
+# numbers instead of colours). Fallback: the radar image on ims.gov.il. Either way: [(local time, file key, loader)].
+CACHE_DIR = os.environ.get("RADAR_CACHE")
+KEEP_FRAMES = 24                                   # 2 hours: 90 minutes for the map + history for verification
+
+
+def web_frames():
+    listing = json.loads(n.get(n.BASE + "/he/radar_satellite"))["data"]
+    items = sorted([f for f in listing.get("types", {}).get("IMSRadar", []) or [] if f["file_name"].endswith("_0.png")],
+                   key=lambda f: f["forecast_time"])
+    flag = str(listing.get("rain_radar_is_active", "1")) != "0"
+    return flag, [(datetime.strptime(f["forecast_time"], "%Y-%m-%d %H:%M:%S"), os.path.basename(f["file_name"]),
+                   (lambda fn=f["file_name"]: n.decode(cached_get(fn)))) for f in items]
+
+
+def data_site_frames():
+    lst = imsdata.listing()
+    recent = sorted(t for t in lst if now_il - timedelta(hours=2, minutes=10) <= t <= now_il + timedelta(minutes=5))
+    return True, [(t, lst[t], (lambda name=lst[t]: n.quantize(imsdata.decode(imsdata.fetch(name, CACHE_DIR)))))
+                  for t in recent[-KEEP_FRAMES:]]
+
+
+source, flag_on, sources = "ims.gov.il", True, []
+if imsdata.configured():
+    try:
+        flag_on, sources = data_site_frames()
+        source = "data site"
+    except Exception as e:
+        print("IMS data site failed, using ims.gov.il:", e)
+if not sources:
+    try:
+        flag_on, sources = web_frames()
+        source = "ims.gov.il"
+    except Exception as e:
+        if not imsdata.configured():
+            raise
+        print("ims.gov.il failed too:", e)
+newest = sources[-1][0] if sources else None
 # Off in summer: IMS says so, or there are no frames, or the newest one is hours old
 radar_active = flag_on and newest is not None and now_il - newest < timedelta(hours=3)
+print(f"radar source: {source}, {len(sources)} frames, newest {newest}")
 
 
 # ---------------- verification helpers ----------------
@@ -279,9 +314,6 @@ def period_stats(days):
 
 
 # ---------------- radar image cache (kept between runs by actions/cache) ----------------
-CACHE_DIR = os.environ.get("RADAR_CACHE")
-
-
 def cached_get(file_name):
     """Radar images never change once published, so download each one only once."""
     if not CACHE_DIR:
@@ -305,11 +337,19 @@ def prune_cache(keep):
 
 # ---------------- build ----------------
 days, state = load_stats(stats_dir) if stats_dir else ({}, {})
-meta = {"built_utc": built_utc, "radar_active": radar_active}
+meta = {"built_utc": built_utc, "radar_active": radar_active, "radar_source": source}
 
 if radar_active:
-    allf = [(datetime.strptime(f["forecast_time"], "%Y-%m-%d %H:%M:%S"), n.decode(cached_get(f["file_name"])))
-            for f in items]
+    allf = []
+    for t, key, load in sources:
+        try:
+            allf.append((t, load()))
+        except Exception as e:                    # one missing file should not take the site down
+            print(f"skipping frame {t}: {e}")
+    if len(allf) < 7 and source == "data site":   # the data site answered the listing but not the files
+        print("too few frames from the data site, using ims.gov.il")
+        flag_on, sources = web_frames(); source = meta["radar_source"] = "ims.gov.il"
+        allf = [(t, load()) for t, key, load in sources]
     mm_levels = sorted(n.CB_MM)                       # 0.1 .. 200
 
     def levels(f):
@@ -340,7 +380,7 @@ if radar_active:
                 os.makedirs(os.path.dirname(fp), exist_ok=True)
                 Image.fromarray(levels(f), "L").save(fp, optimize=True); added += 1
         print(f"archive: {added} new frames" + ("" if wet else " (no rain in the listing)"))
-    prune_cache({os.path.basename(f["file_name"]) for f in items})
+    prune_cache({key for _, key, _ in sources})
     fields = allf[-7:]       # the last 30 minutes, for the motion field
     U, V, ok, (cy, cx) = m.motion_field(fields)
 

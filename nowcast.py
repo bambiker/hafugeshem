@@ -57,6 +57,14 @@ def decode(png):
     return lut[idx]
 
 
+def quantize(mm):
+    """Rain rate -> the lower edge of its colour-scale step, exactly what decode() gives for an IMS image, so
+    frames from the raw data and from the images behave the same everywhere (thresholds, training, archive)."""
+    edges = np.sort(CB_MM)
+    i = np.searchsorted(edges, mm, side="right") - 1
+    return np.where(i >= 0, edges[np.clip(i, 0, None)], 0.0)
+
+
 def shift_est(a, b):
     """Translation (dx, dy) in px that moves a onto b (phase correlation, subpixel by parabola)."""
     win = np.outer(np.hanning(a.shape[0]), np.hanning(a.shape[1]))
