@@ -5,6 +5,7 @@ name: Backfill from IMS data site
 on: workflow_dispatch
 permissions:
   contents: write
+  actions: write    # to start the training when the archive is filled
 concurrency:
   group: backfill
   cancel-in-progress: false
@@ -46,18 +47,33 @@ jobs:
           git clone --quiet --depth 1 --branch archive "$url" archivedir
           git clone --quiet --depth 1 --branch stats "$url" statsdir
       - run: python backfill.py --files ppi --archive archivedir --stats statsdir
+      - name: Keep a copy of the results (in case the push fails)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backfill-stats
+          path: statsdir/backfill
+          retention-days: 7
       - name: Save
         run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for d in archivedir statsdir; do
             cd $d
             git add -A
             if ! git diff --cached --quiet; then
-              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-                commit --quiet -m "Backfill from the IMS data site"
+              git commit --quiet -m "Backfill from the IMS data site"
+              ok=""
               for i in 1 2 3 4 5; do
-                git pull --quiet --rebase && git push --quiet && break
+                if git pull --quiet --rebase && git push --quiet; then ok=1; break; fi
+                git rebase --abort 2>/dev/null || true
                 sleep $((i * 10))
               done
+              [ -n "$ok" ] || { echo "push of $d failed"; exit 1; }
             fi
             cd ..
           done
+      - name: Retrain the learned model on the filled archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST repos/${{ github.repository }}/actions/workflows/train.yml/dispatches -f ref=main
