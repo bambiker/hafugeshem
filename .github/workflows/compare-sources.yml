@@ -1,0 +1,44 @@
+# One-off: score the same times on the ims.gov.il image (archived by the live build) and on the raw PPI file.
+name: Compare radar sources
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "days, comma separated (YYYY-MM-DD)"
+        default: "2026-12-10,2026-12-11,2026-12-12,2026-12-13"
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      IMS_USER: ${{ secrets.IMS_USER }}
+      IMS_PASS: ${{ secrets.IMS_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Download the raw files of those days
+        run: |
+          python - <<'PY'
+          import os
+          from concurrent.futures import ThreadPoolExecutor
+          import imsdata
+          days = set(os.environ["DAYS"].split(","))
+          lst = imsdata.listing()
+          names = [lst[t] for t in sorted(lst) if t.strftime("%Y-%m-%d") in days]
+          print(len(names), "files")
+          with ThreadPoolExecutor(8) as ex:
+              list(ex.map(lambda nm: imsdata.fetch(nm, "ppi"), names))
+          PY
+        env:
+          DAYS: ${{ inputs.days }}
+      - name: Get the archive and stats branches
+        run: |
+          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git clone --quiet --depth 1 --branch archive "$url" archivedir
+          git clone --quiet --depth 1 --branch stats "$url" statsdir
+      - run: python compare_sources.py --files ppi --archive-in archivedir --stats statsdir --days "${{ inputs.days }}"
