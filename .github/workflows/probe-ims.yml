@@ -52,34 +52,23 @@ jobs:
                   print("\n".join(lines))
               return ents
 
-          top = show(ROOT, 50, 0)
-          st, _, err, dt = curl(ROOT + "ReadMe.html", "probe/ReadMe.html"); print("ReadMe", st)
-          man = show(ROOT + "MANUALS/", 60, 0)
-          for m in man:
-              if m.endswith("/") and any(k in m.upper() for k in ("RADAR", "COMPOSITE")):
-                  for f in show(m, 60, 0):
-                      if not f.endswith("/"):
-                          st, _, err, dt = curl(f, "probe/MANUALS__" + os.path.basename(urllib.parse.unquote(f)))
-                          print("  fetched", os.path.basename(f), st, f"{dt:.1f}s")
+          st, ents, lines, err, dt = listing(ROOT + "IMS_RADAR_RAW/")
+          ppi = [l for l in lines if ".PPI." in l]; pvol = [l for l in lines if ".PVOL." in l]
+          print(f"PPI files: {len(ppi)}, PVOL files: {len(pvol)}")
+          print("first PPI:"); print("\n".join(ppi[:3]))
+          print("newest PPI (listing time is Israel time, name time UTC?):"); print("\n".join(ppi[-20:]))
+          ppi_urls = [e for e in ents if ".PPI." in e]
+          for f in ppi_urls[-2:]:
+              st, _, err, dt = curl(f, "probe/RAW__" + os.path.basename(urllib.parse.unquote(f)))
+              print("  sample", os.path.basename(f), st, f"{dt:.1f}s")
+          # days covered, per product
           for name in ("IMS_RADAR", "IMS_RADAR_RAW", "COMPOSITE_RADAR"):
-              d = ROOT + name + "/"
-              ents = show(d)
-              subdirs = [e for e in ents if e.endswith("/")]
-              files = [e for e in ents if not e.endswith("/")]
-              for s in subdirs[:3] + (subdirs[-2:] if len(subdirs) > 5 else []):
-                  sub = show(s, 8, 12)
-                  if s.rstrip("/").endswith("MANUALS"):
-                      for f in sub:
-                          if not f.endswith("/"):
-                              st, _, err, dt = curl(f, "probe/" + name + "__" + os.path.basename(urllib.parse.unquote(f)))
-                              print("  fetched", os.path.basename(f), st, f"{dt:.1f}s")
-                  elif not files:
-                      files = [e for e in sub if not e.endswith("/")]
-              # newest sample file of the product
-              if files and name != "INCA":
-                  f = files[-1]
-                  st, _, err, dt = curl(f, "probe/" + name + "__" + os.path.basename(urllib.parse.unquote(f)))
-                  print("  sample", os.path.basename(f), st, f"{dt:.1f}s")
+              st, ents, lines, err, dt = listing(ROOT + name + "/")
+              days = {}
+              for e in ents:
+                  m = re.search(r"(20\d{6})", os.path.basename(e))
+                  if m: days[m.group(1)] = days.get(m.group(1), 0) + 1
+              print(name, "days:", " ".join(f"{d[4:6]}/{d[6:]}:{n}" for d, n in sorted(days.items())))
           PY
           rm -f probe/_page; ls -la probe
       - uses: actions/upload-artifact@v4
