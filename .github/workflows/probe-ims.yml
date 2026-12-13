@@ -53,7 +53,15 @@ jobs:
               return ents
 
           top = show(ROOT, 50, 0)
-          for name in ("RADAR_IMS", "RAW_RADAR_IMS", "RADAR_COMPOSITE", "INCA"):
+          st, _, err, dt = curl(ROOT + "ReadMe.html", "probe/ReadMe.html"); print("ReadMe", st)
+          man = show(ROOT + "MANUALS/", 60, 0)
+          for m in man:
+              if m.endswith("/") and any(k in m.upper() for k in ("RADAR", "COMPOSITE")):
+                  for f in show(m, 60, 0):
+                      if not f.endswith("/"):
+                          st, _, err, dt = curl(f, "probe/MANUALS__" + os.path.basename(urllib.parse.unquote(f)))
+                          print("  fetched", os.path.basename(f), st, f"{dt:.1f}s")
+          for name in ("IMS_RADAR", "IMS_RADAR_RAW", "COMPOSITE_RADAR"):
               d = ROOT + name + "/"
               ents = show(d)
               subdirs = [e for e in ents if e.endswith("/")]
