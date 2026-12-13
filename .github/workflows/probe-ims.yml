@@ -1,0 +1,64 @@
+# One-off look at the IMS data site: prints folder and file names (and sizes), never file contents or credentials.
+# Needs the repository secrets IMS_USER and IMS_PASS. Run it from the Actions tab.
+name: Probe IMS data site
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: List the site
+        env:
+          IMS_USER: ${{ secrets.IMS_USER }}
+          IMS_PASS: ${{ secrets.IMS_PASS }}
+        run: |
+          python3 - <<'PY'
+          import html, os, re, subprocess, urllib.parse
+          ROOT = "https://data.israel-meteo-service.org/ims/"
+          if not os.environ.get("IMS_USER"):
+              raise SystemExit("IMS_USER / IMS_PASS secrets are missing")
+          cfg = 'user = "%s:%s"\n' % (os.environ["IMS_USER"], os.environ["IMS_PASS"])
+
+          def get(url, auth="--ntlm"):
+              r = subprocess.run(["curl", "-sS", "-L", auth, "-K", "-", "--max-time", "60",
+                                  "-w", "\n__STATUS__%{http_code} %{content_type}", url],
+                                 input=cfg.encode(), capture_output=True)
+              body, _, st = r.stdout.decode("utf-8", "replace").rpartition("\n__STATUS__")
+              return st, body, r.stderr.decode()[-300:]
+
+          def entries(body, base):
+              out = []
+              for href, name in re.findall(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', body, re.I | re.S):
+                  url = urllib.parse.urljoin(base, html.unescape(href))
+                  if not url.startswith(ROOT) or len(url) <= len(base):
+                      continue
+                  out.append(url)
+              return out
+
+          seen = set()
+          def walk(url, depth):
+              if url in seen: return
+              seen.add(url)
+              st, body, err = get(url)
+              print(f"\n=== {url[len(ROOT)-1:]}  [{st}] {err.strip()}")
+              ents = entries(body, url)
+              if not ents:
+                  txt = re.sub(r"<[^>]+>", " ", body); print(re.sub(r"\s+", " ", txt)[:600]); return
+              lines = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", l)).strip() for l in body.split("<br>")]
+              lines = [l for l in lines if l]
+              show = lines[:15] + (["..."] if len(lines) > 40 else []) + (lines[-25:] if len(lines) > 40 else lines[15:])
+              print(f"{len(ents)} entries"); print("\n".join(show))
+              if depth < 3:
+                  dirs = [e for e in ents if e.endswith("/")]
+                  # newest folders tend to be last; look into the first few and the last few
+                  for d in (dirs[:4] + dirs[-3:] if len(dirs) > 7 else dirs):
+                      walk(d, depth + 1)
+
+          st, body, err = get(ROOT)
+          print("ntlm:", st, err.strip())
+          if not st.startswith("200"):
+              st2, _, _ = get(ROOT, "--basic"); print("basic:", st2)
+          walk(ROOT, 0)
+          PY
