@@ -13,7 +13,7 @@ concurrency:
 jobs:
   train:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,7 +34,7 @@ jobs:
           PY
       # the weekly run skips weeks without new rain (and the whole summer); a manual run always trains
       - if: steps.new.outputs.train == 'true' || github.event_name == 'workflow_dispatch'
-        run: python train_dl.py --archive archivedir --epochs 25
+        run: python train_dl.py --archive archivedir --epochs 20 --cv-epochs 10
       - name: Commit the new weights
         run: |
           git add model/dl.npz

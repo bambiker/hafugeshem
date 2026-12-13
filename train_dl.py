@@ -7,7 +7,7 @@ usage: python train_dl.py [--archive DIR] [--cache DIR] [--npy DIR] [--epochs N]
 Validation leaves one rainy period out: the network is trained without it and scored on it, against the
 plain advection forecast on the same cells. Then the final network is trained on everything.
 """
-import argparse, glob, json, os, sys
+import argparse, glob, json, os, sys, time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import numpy as np
@@ -39,8 +39,27 @@ def load(args):
         for p in glob.glob(os.path.join(args.npy, "*.npy")):
             t = datetime.strptime(os.path.basename(p)[:12], "%Y%m%d%H%M")
             frames.setdefault(t, np.load(p))
-    # the same cleaning as the live build (streaks and specks)
-    return {t: np.where(declutter.speckle_mask(f), f, 0.0).astype(np.float32) for t, f in sorted(frames.items())}
+    # the same cleaning as the live build (streaks and specks); kept as colour-scale levels, 1 byte a pixel
+    out = LevelFrames()
+    for t in sorted(frames):
+        f = frames.pop(t)
+        out.put(t, np.where(declutter.speckle_mask(f), f, 0.0))
+    return out
+
+
+class LevelFrames(dict):
+    """{time: frame} that stores each frame as uint8 colour-scale levels (a month of frames fits in memory)
+    and hands out mm/h float32 arrays."""
+    MM = np.array([0.0] + LEVELS, np.float32)
+
+    def put(self, t, f):
+        lv = np.zeros(f.shape, np.uint8)
+        for i, v in enumerate(LEVELS, start=1):
+            lv[f >= v] = i
+        dict.__setitem__(self, t, lv)
+
+    def __getitem__(self, t):
+        return self.MM[dict.__getitem__(self, t)]
 
 
 def sample_many(U, V, cy, cx, xs, ys):
@@ -131,9 +150,13 @@ def probs(net, samples):
         return [torch.sigmoid(net(torch.tensor(s[0][None]).float()))[0].numpy() for s in samples]
 
 
-def csi(pred, y, mask):
+def counts(pred, y, mask):
     p, o = pred[mask > 0], y[mask > 0] > 0
-    h, mi, fa = (p & o).sum(), (~p & o).sum(), (p & ~o).sum()
+    return np.array([(p & o).sum(), (~p & o).sum(), (p & ~o).sum()])
+
+
+def csi(pred, y, mask):
+    h, mi, fa = counts(pred, y, mask)
     return h / max(1, h + mi + fa)
 
 
@@ -149,7 +172,8 @@ def best_thr(P, samples, L):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--archive"); ap.add_argument("--cache"); ap.add_argument("--npy")
-    ap.add_argument("--epochs", type=int, default=25); ap.add_argument("--max-origins", type=int, default=300); ap.add_argument("--out", default=dl.MODEL_PATH)
+    ap.add_argument("--epochs", type=int, default=25); ap.add_argument("--max-origins", type=int, default=450)
+    ap.add_argument("--cv-epochs", type=int, default=10); ap.add_argument("--out", default=dl.MODEL_PATH)
     args = ap.parse_args()
     frames = load(args)
     S = build_samples(frames, args.max_origins)
@@ -159,22 +183,39 @@ def main():
         sys.exit("no samples: need runs of at least 7 consecutive frames plus later frames")
     adv_thr = ADV_THR
     report = {}
-    if len(periods) >= 2:                                                  # leave one period out
-        rows = {L: [[], []] for L in dl.LEADS}
+    # validation: the rainy periods are split into up to 4 groups of neighbouring periods (about the same number of
+    # samples each); the network is trained without one group and scored on it, for each group in turn. Scores are
+    # pooled hits / misses / false alarms on the coarse grid cells, the same cells for the network and advection.
+    folds = []
+    if len(periods) >= 2:
+        k_folds = min(4, len(periods))
+        per_p = {p: sum(1 for s_ in S if s_[3] == p) for p in periods}
+        cum, total = 0, sum(per_p.values())
+        fold_of = {}
         for p in periods:
-            tr = [s for s in S if s[3] != p]; te = [s for s in S if s[3] == p]
-            net = train(tr, args.epochs)
+            fold_of[p] = min(k_folds - 1, int(k_folds * cum / total)); cum += per_p[p]
+        folds = [[p for p in periods if fold_of[p] == f] for f in range(k_folds)]
+        folds = [f for f in folds if f]
+    if folds:
+        rows = {L: [np.zeros(3), np.zeros(3)] for L in dl.LEADS}
+        for f, held in enumerate(folds):
+            tr = [s_ for s_ in S if s_[3] not in held]; te = [s_ for s_ in S if s_[3] in held]
+            t1 = time.time()
+            net = train(tr, args.cv_epochs)
             Ptr, Pte = probs(net, tr), probs(net, te)
             for L in dl.LEADS:
-                idx = [k for k, s in enumerate(te) if s[4] == L]
+                idx = [k for k, s_ in enumerate(te) if s_[4] == L]
                 if not idx: continue
                 thr = best_thr(Ptr, tr, L)
-                rows[L][0] += [csi(Pte[k] >= thr, te[k][1], te[k][2]) for k in idx]
-                rows[L][1] += [csi(te[k][0][0].astype(np.float32) >= adv_thr, te[k][1], te[k][2]) for k in idx]
+                for k in idx:
+                    rows[L][0] += counts(Pte[k] >= thr, te[k][1], te[k][2])
+                    rows[L][1] += counts(te[k][0][0].astype(np.float32) >= adv_thr, te[k][1], te[k][2])
+            print(f"fold {f + 1}/{len(folds)}: {len(held)} periods held out, {len(te)} test samples ({time.time() - t1:.0f}s)", flush=True)
         print("lead  learned  advection   (CSI on periods left out of training)")
+        pct = lambda c: c[0] / max(1, c.sum())
         for L in dl.LEADS:
-            if rows[L][0]:
-                a, b = np.mean(rows[L][0]), np.mean(rows[L][1])
+            if rows[L][0].sum():
+                a, b = pct(rows[L][0]), pct(rows[L][1])
                 report[L] = [round(100 * a, 1), round(100 * b, 1)]
                 print(f"{L:4d}   {100 * a:5.1f}    {100 * b:5.1f}")
     net = train(S, args.epochs)
@@ -186,7 +227,8 @@ def main():
         arrs[f"w{k}"] = c.weight.detach().numpy().astype(np.float32); arrs[f"b{k}"] = c.bias.detach().numpy().astype(np.float32)
     info = json.dumps({"frames": len(frames), "samples": len(S), "periods": len(periods),
                        "from": min(frames).strftime("%Y-%m-%d %H:%M"), "to": max(frames).strftime("%Y-%m-%d %H:%M"),
-                       "trained": datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M"), "validation": report})
+                       "trained": datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M"), "validation": report,
+                       "folds": len(folds)})
     np.savez(args.out, dil=np.array(Net.DIL), leads=np.array(dl.LEADS), thr=np.array(thr), info=info,
              scale=np.float32(net.scale.item()), adv_thr=np.float32(ADV_THR), **arrs)
     print("saved", args.out, "thresholds", thr)

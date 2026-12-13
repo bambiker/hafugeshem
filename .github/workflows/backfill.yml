@@ -1,0 +1,63 @@
+# Download the month of raw radar files kept on the IMS data site, add the rainy hours to the archive branch and
+# score the days before the live record into stats/backfill/. Safe to run again: existing frames are kept and
+# backfill/*.json are rewritten. Run it from the Actions tab.
+name: Backfill from IMS data site
+on: workflow_dispatch
+permissions:
+  contents: write
+concurrency:
+  group: backfill
+  cancel-in-progress: false
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      IMS_USER: ${{ secrets.IMS_USER }}
+      IMS_PASS: ${{ secrets.IMS_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Download the raw radar files
+        run: |
+          python - <<'PY'
+          import time
+          from concurrent.futures import ThreadPoolExecutor
+          import imsdata
+          lst = imsdata.listing()
+          names = [lst[t] for t in sorted(lst)]
+          print(len(names), "files,", min(lst), "..", max(lst), flush=True)
+          t0, bad = time.time(), []
+          def get(name):
+              try: imsdata.fetch(name, "ppi")
+              except Exception as e: bad.append((name, str(e)[:120]))
+          with ThreadPoolExecutor(8) as ex:
+              for k, _ in enumerate(ex.map(get, names)):
+                  if k % 1000 == 0: print(f"  {k}/{len(names)} ({time.time() - t0:.0f}s)", flush=True)
+          print(f"done in {time.time() - t0:.0f}s, {len(bad)} failed", bad[:5])
+          PY
+          du -sh ppi
+      - name: Get the archive and stats branches
+        run: |
+          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git clone --quiet --depth 1 --branch archive "$url" archivedir
+          git clone --quiet --depth 1 --branch stats "$url" statsdir
+      - run: python backfill.py --files ppi --archive archivedir --stats statsdir
+      - name: Save
+        run: |
+          for d in archivedir statsdir; do
+            cd $d
+            git add -A
+            if ! git diff --cached --quiet; then
+              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit --quiet -m "Backfill from the IMS data site"
+              for i in 1 2 3 4 5; do
+                git pull --quiet --rebase && git push --quiet && break
+                sleep $((i * 10))
+              done
+            fi
+            cd ..
+          done
