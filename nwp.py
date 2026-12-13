@@ -16,6 +16,29 @@ KEEP = 4                                          # snapshots to keep (~4 hours)
 TFMT = "%Y-%m-%dT%H:%M:00"
 
 
+def history(start_date, end_date, model="ecmwf_ifs025"):
+    """ECMWF hourly precipitation for past days from Open-Meteo's historical forecast archive, as one snapshot
+    that rain_at() can use for any origin. The archive is stitched from the first hours of each model run, so
+    it is somewhat fresher than what the live build had at the time (the run then available, ~6-12 h old):
+    for ECMWF this is, if anything, a little optimistic."""
+    q = {"latitude": ",".join(f"{la:.2f}" for la, _ in POINTS),
+         "longitude": ",".join(f"{lo:.2f}" for _, lo in POINTS),
+         "hourly": "precipitation", "models": model, "timezone": "Asia/Jerusalem",
+         "start_date": start_date, "end_date": end_date}
+    url = "https://historical-forecast-api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(q)
+    req = urllib.request.Request(url, headers={"User-Agent": "hafugeshem-nowcast"})
+    data = json.loads(urllib.request.urlopen(req, timeout=120).read())
+    if isinstance(data, dict):
+        if data.get("error"):
+            raise RuntimeError(data.get("reason"))
+        data = [data]
+    precip = [loc["hourly"]["precipitation"] for loc in data]
+    if all(v is None for row in precip for v in row):
+        raise RuntimeError("no precipitation values")
+    return {"model": model + " (archive)", "times": data[0]["hourly"]["time"], "precip": precip,
+            "fetched_il": "2000-01-01T00:00:00"}
+
+
 def _fetch(model):
     q = {"latitude": ",".join(f"{la:.2f}" for la, _ in POINTS),
          "longitude": ",".join(f"{lo:.2f}" for _, lo in POINTS),

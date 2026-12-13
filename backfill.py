@@ -8,8 +8,9 @@ usage: python backfill.py --files DIR [--archive DIR] [--stats DIR] [--archive-i
                 record go to backfill/YYYY-MM.json (read by the site; the live record wins, see verify.load_stats),
                 days of the live record to backfill/overlap-YYYY-MM.json (only to compare with the live numbers)
 
-Frames are read lazily (a month of 940x940 frames does not fit in memory). Without ECMWF snapshots for the
-past, the ECMWF comparison is left out. The learned model is left out too: it is trained on these same days.
+Frames are read lazily (a month of 940x940 frames does not fit in memory). With no ECMWF snapshots for the
+past, ECMWF comes from Open-Meteo's historical forecast archive (see nwp.history). The learned model is left
+out: it is trained on these same days.
 """
 import argparse, bisect, glob, json, os, sys, time
 from datetime import datetime, timedelta
@@ -20,6 +21,7 @@ import nowcast2 as m
 import declutter
 import imsdata
 import verify
+import nwp
 
 FIVE = timedelta(minutes=5)
 WET_FRAC = 0.001          # as build.ARCHIVE_WET_FRAC / train_dl.py
@@ -68,6 +70,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--files"); ap.add_argument("--archive-in"); ap.add_argument("--archive"); ap.add_argument("--stats")
     ap.add_argument("--before", help="score only days before this one (default: first day of the live record)")
+    ap.add_argument("--no-ecmwf", action="store_true", help="skip the ECMWF comparison (Open-Meteo archive)")
     args = ap.parse_args()
     src = sources(args)
     times = sorted(src)
@@ -115,6 +118,13 @@ def main():
     # days of the live record are scored too, into overlap-YYYY-MM.json (not read by the site), to check that
     # the replay gives the same numbers as the live build did
     origins = [t for t in times if near(t, timedelta(minutes=60))]
+    snaps = []
+    if not args.no_ecmwf:
+        try:
+            snaps = [nwp.history(min(times).strftime("%Y-%m-%d"), max(times).strftime("%Y-%m-%d"))]
+            print("ECMWF archive:", len(snaps[0]["times"]), "hours")
+        except Exception as e:
+            print("ECMWF archive failed, scoring without it:", e)
     days, done, t1 = {}, 0, time.time()
     # replay the live build: every 15 minutes it scores the origins that just got their full hour, using the
     # 2 hours of frames it has (the scoring area depends on that window, so use the same one)
@@ -130,14 +140,16 @@ def main():
         allf = [(t, F.get(t)[1]) for t in span if t in src]
         if len(allf) < 8:
             continue
-        res = verify.verify_each(allf, [], only=set(group))
+        res = verify.verify_each(allf, snaps, only=set(group))
         for t0, c in res.items():
             if not c["complete"]:
                 continue
             e = days.setdefault(t0.strftime("%Y-%m-%d"), {"forecasts": 0})
             e["forecasts"] += 1
+            if c.get("has_nwp"):
+                e["nwp_forecasts"] = e.get("nwp_forecasts", 0) + 1
             for key in verify.KEYS:
-                if key in ("dl", "g_dl") or key.startswith("g_"):
+                if key in ("dl", "g_dl"):
                     continue
                 e.setdefault(key, verify.zero())
                 for i in range(len(verify.LEADS)):
