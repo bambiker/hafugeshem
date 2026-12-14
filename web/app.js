@@ -103,6 +103,7 @@ function wetFrac(frame, x, y, r) {
 // from is wet (the share needed drops with the lead time, as the forecast gets vaguer). It beat the plain moved
 // radar from 15 minutes on over a whole month of data. Same thresholds as verify.NB_T.
 const NB_T = m => m <= 15 ? 0.4 : m <= 35 ? 0.3 : 0.2;
+const SHORT_LEAD = 10;
 
 function forecast(lat, lon) {
   const last = FRAMES[FRAMES.length - 1];
@@ -113,7 +114,8 @@ function forecast(lat, lon) {
       const r = rainAt(last, x, y), { p, wm } = wetFrac(last, x, y, probRadius(m));
       // now (m = 0) is what the radar shows; ahead, the area method decides, and the bar shows the rain rate:
       // where it rains, the moved radar's rate or the mean of the rainy pixels around; where dry, below the line
-      const rain = m === 0 ? r >= META.rain_mm : p >= NB_T(m);
+      // up to 10 minutes the moved radar itself wins (whole month: 61% vs 56% at 5 min), from 15 on the area method
+      const rain = m <= SHORT_LEAD ? r >= META.rain_mm : p >= NB_T(m);
       const shown = isNaN(r) ? NaN : rain ? Math.max(r, wm) : Math.min(r, META.rain_mm * 0.8);
       out.push({ t: last.time + m, r: m === 0 ? r : shown, p, rain });
     }
@@ -605,8 +607,10 @@ function drawVerification() {
   document.getElementById("ecmlegend").hidden = !ecmMode;
   // "הפוגשם" is the forecast the site gives: the area method (since 14/12). The plain moved radar it replaced is
   // kept as a hidden line for comparison (toggle key "area", for the old "ניסוי: לפי השטח" toggle)
-  let adv = pick(ecmMode ? "g_area" : "area");
-  if (!adv.some(v => v !== null)) adv = pick(ecmMode ? "g_advection" : "advection");   // older data without it
+  // the main forecast: the moved radar up to SHORT_LEAD minutes, the area method beyond
+  const advOnly = pick(ecmMode ? "g_advection" : "advection"), areaM = pick(ecmMode ? "g_area" : "area");
+  const leadsV = (V && V.leads) || [];
+  let adv = areaM.some(v => v !== null) ? areaM.map((v, i) => (leadsV[i] ?? 99) <= SHORT_LEAD ? advOnly[i] : v) : advOnly;
   const per = pick(ecmMode ? "g_persistence" : "persistence");
   const ecm = ecmMode ? pick("g_ecmwf") : [];
   const dec = pick(ecmMode ? "g_decay" : "decay") || [];
