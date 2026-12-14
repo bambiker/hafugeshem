@@ -44,6 +44,10 @@ def comp_time(name):
 
 def comp_listing():
     html = imsdata._curl(COMP, timeout=90).decode("utf-8", "replace")
+    import html as _h, urllib.parse
+    html = urllib.parse.unquote(_h.unescape(html))
+    print(f"composite listing: {len(html)} characters; sample: {re.sub(r'\\s+', ' ', html[:300])} ... "
+          f"{re.sub(r'\\s+', ' ', html[len(html) // 2:len(html) // 2 + 300])}")
     names = sorted(set(COMP_RE.findall(html)))
     # IIS listings carry the upload time before each link: "12/14/2026  5:13 PM  18869 <A HREF=...>"
     up = {}
