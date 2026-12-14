@@ -24,27 +24,27 @@ ADV_THR = (10 * np.log10(m.RAIN_MM) - dl.ZERO_DB) / 40.0       # channel-0 value
 
 
 def load(args):
-    frames = {}
+    """All frames, cleaned as in the live build (streaks and specks) and kept as 1-byte colour levels; each
+    frame is decoded, cleaned and packed on its own, so memory stays ~1 MB a frame."""
+    out = LevelFrames()
+    clean = lambda f: np.where(declutter.speckle_mask(f), f, 0.0)
     if args.archive:
-        for p in glob.glob(os.path.join(args.archive, "*", "*", "*", "*.png")):
+        mm = np.array([0] + LEVELS, np.float32)
+        for p in sorted(glob.glob(os.path.join(args.archive, "*", "*", "*", "*.png"))):
             parts = p.split(os.sep)[-4:]
             t = datetime.strptime("".join(parts[:3]) + parts[3][:4], "%Y%m%d%H%M")
-            lv = np.asarray(Image.open(p))
-            frames[t] = np.where(lv > 0, np.array([0] + LEVELS, np.float32)[lv], 0.0)
+            out.put(t, clean(mm[np.asarray(Image.open(p))]))
     if args.cache:
         for p in glob.glob(os.path.join(args.cache, "IMSRadar4GIS_*_0.png")):
             t = datetime.strptime(os.path.basename(p)[13:25], "%Y%m%d%H%M")
-            frames.setdefault(t, n.decode(open(p, "rb").read()))
+            if t not in out:
+                out.put(t, clean(n.decode(open(p, "rb").read())))
     if args.npy:
         for p in glob.glob(os.path.join(args.npy, "*.npy")):
             t = datetime.strptime(os.path.basename(p)[:12], "%Y%m%d%H%M")
-            frames.setdefault(t, np.load(p))
-    # the same cleaning as the live build (streaks and specks); kept as colour-scale levels, 1 byte a pixel
-    out = LevelFrames()
-    for t in sorted(frames):
-        f = frames.pop(t)
-        out.put(t, np.where(declutter.speckle_mask(f), f, 0.0))
-    return out
+            if t not in out:
+                out.put(t, clean(np.load(p)))
+    return LevelFrames(sorted(dict.items(out)))
 
 
 class LevelFrames(dict):
@@ -129,25 +129,25 @@ class Net(nn.Module):
 
 
 def train(samples, epochs, seed=0):
+    """Batches are stacked from the sample list as needed: no second copy of the whole training set."""
     torch.manual_seed(seed); np.random.seed(seed)
     net = Net(); opt = torch.optim.Adam(net.parameters(), lr=3e-3, weight_decay=1e-4)
-    X = torch.tensor(np.stack([s[0] for s in samples])); Y = torch.tensor(np.stack([s[1] for s in samples]))
-    M = torch.tensor(np.stack([s[2] for s in samples]))
     for ep in range(epochs):
-        perm = torch.randperm(len(X))
-        for k in range(0, len(X), 8):
+        perm = np.random.permutation(len(samples))
+        for k in range(0, len(samples), 8):
             b = perm[k:k + 8]
-            xb, yb, mb = X[b].float(), Y[b].float(), M[b].float()   # float16 in memory, float32 per batch
+            xb = torch.from_numpy(np.stack([samples[i][0] for i in b]).astype(np.float32))
+            yb = torch.from_numpy(np.stack([samples[i][1] for i in b]).astype(np.float32))
+            mb = torch.from_numpy(np.stack([samples[i][2] for i in b]).astype(np.float32))
             if np.random.rand() < 0.5:                                     # flips: the rain can come from any side
                 xb, yb, mb = xb.flip(-1), yb.flip(-1), mb.flip(-1)
             loss = (nn.functional.binary_cross_entropy_with_logits(net(xb), yb, reduction="none") * mb).sum() / mb.sum()
             opt.zero_grad(); loss.backward(); opt.step()
+        print(f"    epoch {ep + 1}/{epochs}, {mem()}", flush=True)
     return net
 
 
-def probs(net, samples):
-    with torch.no_grad():
-        return [torch.sigmoid(net(torch.tensor(s[0][None]).float()))[0].numpy() for s in samples]
+CAND = np.arange(0.15, 0.71, 0.05)          # probability thresholds tried for "rain"
 
 
 def counts(pred, y, mask):
@@ -155,18 +155,32 @@ def counts(pred, y, mask):
     return np.array([(p & o).sum(), (~p & o).sum(), (p & ~o).sum()])
 
 
-def csi(pred, y, mask):
-    h, mi, fa = counts(pred, y, mask)
-    return h / max(1, h + mi + fa)
+def score(net, samples):
+    """{lead: [hits, misses, false alarms] for every threshold in CAND} (pooled), without keeping the maps."""
+    out = {L: np.zeros((len(CAND), 3)) for L in dl.LEADS}
+    with torch.no_grad():
+        for s_ in samples:
+            p = torch.sigmoid(net(torch.from_numpy(s_[0][None].astype(np.float32))))[0].numpy()
+            for c, thr in enumerate(CAND):
+                out[s_[4]][c] += counts(p >= thr, s_[1], s_[2])
+    return out
 
 
-def best_thr(P, samples, L):
-    cand = np.arange(0.15, 0.71, 0.05)
-    idx = [k for k, s in enumerate(samples) if s[4] == L]
-    if not idx:
-        return 0.5
-    sc = [np.mean([csi(P[k] >= c, samples[k][1], samples[k][2]) for k in idx]) for c in cand]
-    return float(cand[int(np.argmax(sc))])
+def pooled_csi(c):
+    return c[..., 0] / np.maximum(1, c.sum(-1))
+
+
+def best_thr(sc, L):
+    """Threshold with the best pooled CSI on these counts."""
+    return int(np.argmax(pooled_csi(sc[L]))) if sc[L].sum() else int(np.argmin(np.abs(CAND - 0.5)))
+
+
+def mem():
+    try:
+        import resource
+        return f"peak memory {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6:.1f} GB"
+    except Exception:
+        return ""
 
 
 def main():
@@ -178,7 +192,9 @@ def main():
     frames = load(args)
     S = build_samples(frames, args.max_origins)
     periods = sorted({s[3] for s in S})
-    print(f"{len(frames)} frames, {len(S)} samples, {len(periods)} rainy periods")
+    n_frames, t_from, t_to = len(frames), min(frames), max(frames)
+    del frames                                                             # only the samples are needed from here
+    print(f"{n_frames} frames, {len(S)} samples, {len(periods)} rainy periods, {mem()}", flush=True)
     if not S:
         sys.exit("no samples: need runs of at least 7 consecutive frames plus later frames")
     adv_thr = ADV_THR
@@ -202,14 +218,13 @@ def main():
             tr = [s_ for s_ in S if s_[3] not in held]; te = [s_ for s_ in S if s_[3] in held]
             t1 = time.time()
             net = train(tr, args.cv_epochs)
-            Ptr, Pte = probs(net, tr), probs(net, te)
+            sc_tr, sc_te = score(net, tr), score(net, te)
             for L in dl.LEADS:
-                idx = [k for k, s_ in enumerate(te) if s_[4] == L]
-                if not idx: continue
-                thr = best_thr(Ptr, tr, L)
-                for k in idx:
-                    rows[L][0] += counts(Pte[k] >= thr, te[k][1], te[k][2])
-                    rows[L][1] += counts(te[k][0][0].astype(np.float32) >= adv_thr, te[k][1], te[k][2])
+                if not sc_te[L].sum(): continue
+                rows[L][0] += sc_te[L][best_thr(sc_tr, L)]          # threshold chosen on the training part
+                for s_ in te:
+                    if s_[4] == L:
+                        rows[L][1] += counts(s_[0][0].astype(np.float32) >= adv_thr, s_[1], s_[2])
             print(f"fold {f + 1}/{len(folds)}: {len(held)} periods held out, {len(te)} test samples ({time.time() - t1:.0f}s)", flush=True)
         print("lead  learned  advection   (CSI on periods left out of training)")
         pct = lambda c: c[0] / max(1, c.sum())
@@ -219,14 +234,14 @@ def main():
                 report[L] = [round(100 * a, 1), round(100 * b, 1)]
                 print(f"{L:4d}   {100 * a:5.1f}    {100 * b:5.1f}")
     net = train(S, args.epochs)
-    P = probs(net, S)
-    thr = [best_thr(P, S, L) for L in dl.LEADS]
+    sc = score(net, S)
+    thr = [float(CAND[best_thr(sc, L)]) for L in dl.LEADS]
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     arrs = {}
     for k, c in enumerate(net.c):
         arrs[f"w{k}"] = c.weight.detach().numpy().astype(np.float32); arrs[f"b{k}"] = c.bias.detach().numpy().astype(np.float32)
-    info = json.dumps({"frames": len(frames), "samples": len(S), "periods": len(periods),
-                       "from": min(frames).strftime("%Y-%m-%d %H:%M"), "to": max(frames).strftime("%Y-%m-%d %H:%M"),
+    info = json.dumps({"frames": n_frames, "samples": len(S), "periods": len(periods),
+                       "from": t_from.strftime("%Y-%m-%d %H:%M"), "to": t_to.strftime("%Y-%m-%d %H:%M"),
                        "trained": datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M"), "validation": report,
                        "folds": len(folds)})
     np.savez(args.out, dil=np.array(Net.DIL), leads=np.array(dl.LEADS), thr=np.array(thr), info=info,
@@ -234,7 +249,9 @@ def main():
     print("saved", args.out, "thresholds", thr)
     # check that the numpy forward pass gives the same numbers as PyTorch
     mdl = dl.Model(args.out)
-    print("numpy vs torch max diff:", float(np.abs(mdl.prob(S[0][0].astype(np.float32)) - P[0]).max()))
+    with torch.no_grad():
+        p0 = torch.sigmoid(net(torch.from_numpy(S[0][0][None].astype(np.float32))))[0].numpy()
+    print("numpy vs torch max diff:", float(np.abs(mdl.prob(S[0][0].astype(np.float32)) - p0).max()))
 
 
 if __name__ == "__main__":
