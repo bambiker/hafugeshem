@@ -18,6 +18,7 @@ LEADS = list(range(5, 61, 5))
 # g_adv/g_per/g_nwp: the same plus ECMWF, on the 0.25° ECMWF grid, so the three are compared on the same points.
 KEYS = ["adv", "per", "dec", "g_adv", "g_per", "g_nwp", "g_dec", "gro", "g_gro", "nb", "g_nb", "smo", "g_smo", "dl", "g_dl"]   # dec: experimental small-cell decay
 zero = lambda: [[0, 0, 0] for _ in LEADS]
+RAW_SINCE = "2026-12-14"     # first whole day the live build read the raw files of the IMS data site
 
 
 # ---------------- verification helpers ----------------
@@ -191,11 +192,17 @@ def load_stats(d):
     for p in sorted(glob.glob(os.path.join(d, "????-??.json"))):
         with open(p) as fh:
             days.update(json.load(fh)["days"])
-    # days scored afterwards from the IMS data site's month of raw files (backfill.py); the live record wins
-    for p in sorted(glob.glob(os.path.join(d, "backfill", "????-??.json"))):
+    # days scored afterwards from the IMS data site's raw files (backfill.py). Until RAW_SINCE the live build read
+    # the ims.gov.il image, a smoother product that scores a few points higher; so for those days the replay on the
+    # raw files replaces the live record, and the whole record is on the source the site uses now.
+    for p in sorted(glob.glob(os.path.join(d, "backfill", "????-??.json")) +
+                    glob.glob(os.path.join(d, "backfill", "overlap-????-??.json"))):
         with open(p) as fh:
             for day, v in json.load(fh)["days"].items():
-                days.setdefault(day, v)
+                if day < RAW_SINCE:
+                    days[day] = v
+                else:
+                    days.setdefault(day, v)
     state_p = os.path.join(d, "state.json")
     state = json.load(open(state_p)) if os.path.exists(state_p) else {}
     return days, state

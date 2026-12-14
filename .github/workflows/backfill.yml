@@ -2,7 +2,16 @@
 # score the days before the live record into stats/backfill/. Safe to run again: existing frames are kept and
 # backfill/*.json are rewritten. Run it from the Actions tab.
 name: Backfill from IMS data site
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "only these days (YYYY-MM-DD, comma separated); empty = the whole month"
+        default: ""
+      train:
+        description: "retrain the learned model afterwards"
+        type: boolean
+        default: true
 permissions:
   contents: write
   actions: write    # to start the training when the archive is filled
@@ -23,13 +32,20 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - name: Download the raw radar files
+        env:
+          DAYS: ${{ inputs.days }}
         run: |
           python - <<'PY'
           import time
           from concurrent.futures import ThreadPoolExecutor
           import imsdata
+          import os
+          from datetime import timedelta
           lst = imsdata.listing()
-          names = [lst[t] for t in sorted(lst)]
+          days = set(filter(None, os.environ.get("DAYS", "").split(",")))
+          # a day needs the hour before it and the hour after it too
+          near = lambda t: not days or any((t + d).strftime("%Y-%m-%d") in days for d in (timedelta(hours=-2), timedelta(0), timedelta(hours=2)))
+          names = [lst[t] for t in sorted(lst) if near(t)]
           print(len(names), "files,", min(lst), "..", max(lst), flush=True)
           t0, bad = time.time(), []
           def get(name):
@@ -46,7 +62,7 @@ jobs:
           url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
           git clone --quiet --depth 1 --branch archive "$url" archivedir
           git clone --quiet --depth 1 --branch stats "$url" statsdir
-      - run: python backfill.py --files ppi --archive archivedir --stats statsdir
+      - run: python backfill.py --files ppi --archive archivedir --stats statsdir ${{ inputs.days && format('--days {0}', inputs.days) || '' }}
       - name: Keep a copy of the results (in case the push fails)
         if: always()
         uses: actions/upload-artifact@v4
@@ -74,6 +90,7 @@ jobs:
             cd ..
           done
       - name: Retrain the learned model on the filled archive
+        if: inputs.train
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST repos/${{ github.repository }}/actions/workflows/train.yml/dispatches -f ref=main

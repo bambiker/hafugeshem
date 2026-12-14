@@ -71,6 +71,7 @@ def main():
     ap.add_argument("--files"); ap.add_argument("--archive-in"); ap.add_argument("--archive"); ap.add_argument("--stats")
     ap.add_argument("--before", help="score only days before this one (default: first day of the live record)")
     ap.add_argument("--no-ecmwf", action="store_true", help="skip the ECMWF comparison (Open-Meteo archive)")
+    ap.add_argument("--days", help="score only these days (comma separated); other days in the files are kept")
     args = ap.parse_args()
     src = sources(args)
     times = sorted(src)
@@ -117,7 +118,8 @@ def main():
     # origins: frames before the live record whose next hour or last half hour has rain, in runs of 18
     # days of the live record are scored too, into overlap-YYYY-MM.json (not read by the site), to check that
     # the replay gives the same numbers as the live build did
-    origins = [t for t in times if near(t, timedelta(minutes=60))]
+    only_days = set(args.days.split(",")) if args.days else None
+    origins = [t for t in times if near(t, timedelta(minutes=60)) and (not only_days or t.strftime("%Y-%m-%d") in only_days)]
     snaps = []
     if not args.no_ecmwf:
         try:
@@ -162,11 +164,15 @@ def main():
     for month in sorted({d[:7] for d in days}):
         for prefix, pick in (("", lambda d: d < first_live), ("overlap-", lambda d: d >= first_live)):
             sel = {d: v for d, v in sorted(days.items()) if d.startswith(month) and pick(d)}
-            if sel:
-                with open(os.path.join(args.stats, "backfill", prefix + month + ".json"), "w") as fh:
-                    json.dump({"leads": verify.LEADS, "source": "IMS data site raw files, scored afterwards (backfill.py)",
-                               "days": sel}, fh, separators=(",", ":"))
-                    fh.write("\n")
+            if not sel:
+                continue
+            path = os.path.join(args.stats, "backfill", prefix + month + ".json")
+            old = json.load(open(path))["days"] if only_days and os.path.exists(path) else {}
+            old.update(sel)                                  # with --days, the other days already there stay
+            with open(path, "w") as fh:
+                json.dump({"leads": verify.LEADS, "source": "IMS data site raw files, scored afterwards (backfill.py)",
+                           "days": dict(sorted(old.items()))}, fh, separators=(",", ":"))
+                fh.write("\n")
     print("days scored:", ", ".join(f"{d}:{v['forecasts']}" for d, v in sorted(days.items())))
 
 
