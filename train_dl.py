@@ -18,8 +18,11 @@ import nowcast as n
 import nowcast2 as m
 import declutter
 import dl
+from verify import box_mean, NB_R, NB_T
 
 LEVELS = sorted(n.CB_MM)
+SHORT_LEAD = 10                    # the site's main forecast: moved radar up to here, area method beyond (app.js)
+HEAVY_MM = 2.0                     # "strong rain" for the loss weight and the strong-rain hit rate
 ADV_THR = (10 * np.log10(m.RAIN_MM) - dl.ZERO_DB) / 40.0       # channel-0 value of the rain threshold
 
 
@@ -93,14 +96,18 @@ def build_samples(frames, max_origins=300):
         hist = [t0 - k * five for k in range(6, -1, -1)]
         targets = [L for L in dl.LEADS if t0 + timedelta(minutes=L) in frames]
         U, V, _, (cy, cx) = m.motion_field([(h, frames[h]) for h in hist])
-        feats = dl.features({lag: frames[t0 - timedelta(minutes=lag)] for lag in dl.LAGS}, U, V, cy, cx, sample_many, targets)
+        wet0 = (frames[t0] >= m.RAIN_MM).astype(np.float32)
+        area_at = lambda L, xs, ys: np.nan_to_num(box_mean(wet0, xs, ys, NB_R[L]), nan=0.0) >= NB_T(L)
+        feats, area = dl.features({lag: frames[t0 - timedelta(minutes=lag)] for lag in dl.LAGS}, U, V, cy, cx,
+                                  sample_many, targets, at_origin=area_at)
         for L in targets:
             X = feats[L]
-            y = dl.truth(frames[t0 + timedelta(minutes=L)], m.RAIN_MM)
+            fut = dl.coarse(frames[t0 + timedelta(minutes=L)])
+            y = (fut >= m.RAIN_MM).astype(np.float32) + (fut >= HEAVY_MM)   # 0 dry, 1 rain, 2 strong rain
             near = (X[:3].max(0) > 0.05) | (y > 0)                        # cells with rain around; skip empty sea/desert
             from scipy import ndimage
             mask = ndimage.binary_dilation(near, iterations=6).astype(np.float32)
-            S.append((X.astype(np.float16), y.astype(np.float16), mask.astype(np.float16), period[t0], L))
+            S.append((X.astype(np.float16), y.astype(np.float16), mask.astype(np.float16), period[t0], L, area[L]))
     return S
 
 
@@ -128,7 +135,7 @@ class Net(nn.Module):
         return base + h[:, 0]
 
 
-def train(samples, epochs, seed=0):
+def train(samples, epochs, seed=0, heavy_weight=1.0):
     """Batches are stacked from the sample list as needed: no second copy of the whole training set."""
     torch.manual_seed(seed); np.random.seed(seed)
     net = Net(); opt = torch.optim.Adam(net.parameters(), lr=3e-3, weight_decay=1e-4)
@@ -141,7 +148,9 @@ def train(samples, epochs, seed=0):
             mb = torch.from_numpy(np.stack([samples[i][2] for i in b]).astype(np.float32))
             if np.random.rand() < 0.5:                                     # flips: the rain can come from any side
                 xb, yb, mb = xb.flip(-1), yb.flip(-1), mb.flip(-1)
-            loss = (nn.functional.binary_cross_entropy_with_logits(net(xb), yb, reduction="none") * mb).sum() / mb.sum()
+            # target: rain or not; cells with strong rain count heavy_weight times in the loss
+            wb = mb * (1 + (heavy_weight - 1) * (yb >= 2).float())
+            loss = (nn.functional.binary_cross_entropy_with_logits(net(xb), (yb > 0).float(), reduction="none") * wb).sum() / wb.sum()
             opt.zero_grad(); loss.backward(); opt.step()
         print(f"    epoch {ep + 1}/{epochs}, {mem()}", flush=True)
     return net
@@ -151,13 +160,15 @@ CAND = np.arange(0.15, 0.71, 0.05)          # probability thresholds tried for "
 
 
 def counts(pred, y, mask):
-    p, o = pred[mask > 0], y[mask > 0] > 0
-    return np.array([(p & o).sum(), (~p & o).sum(), (p & ~o).sum()])
+    """[hits, misses, false alarms] for rain, then [strong-rain cells caught, strong-rain cells]."""
+    p, yy = pred[mask > 0], y[mask > 0]
+    o, s = yy > 0, yy >= 2
+    return np.array([(p & o).sum(), (~p & o).sum(), (p & ~o).sum(), (p & s).sum(), s.sum()])
 
 
 def score(net, samples):
     """{lead: [hits, misses, false alarms] for every threshold in CAND} (pooled), without keeping the maps."""
-    out = {L: np.zeros((len(CAND), 3)) for L in dl.LEADS}
+    out = {L: np.zeros((len(CAND), 5)) for L in dl.LEADS}
     with torch.no_grad():
         for s_ in samples:
             p = torch.sigmoid(net(torch.from_numpy(s_[0][None].astype(np.float32))))[0].numpy()
@@ -167,7 +178,7 @@ def score(net, samples):
 
 
 def pooled_csi(c):
-    return c[..., 0] / np.maximum(1, c.sum(-1))
+    return c[..., 0] / np.maximum(1, c[..., :3].sum(-1))
 
 
 def best_thr(sc, L):
@@ -187,7 +198,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--archive"); ap.add_argument("--cache"); ap.add_argument("--npy")
     ap.add_argument("--epochs", type=int, default=25); ap.add_argument("--max-origins", type=int, default=450)
-    ap.add_argument("--cv-epochs", type=int, default=10); ap.add_argument("--out", default=dl.MODEL_PATH)
+    ap.add_argument("--cv-epochs", type=int, default=10); ap.add_argument("--heavy-weight", type=float, default=1.0)
+    ap.add_argument("--out", default=dl.MODEL_PATH)
     args = ap.parse_args()
     frames = load(args)
     S = build_samples(frames, args.max_origins)
@@ -213,27 +225,37 @@ def main():
         folds = [[p for p in periods if fold_of[p] == f] for f in range(k_folds)]
         folds = [f for f in folds if f]
     if folds:
-        rows = {L: [np.zeros(3), np.zeros(3)] for L in dl.LEADS}
+        # learned, advection (moved radar only), area method, and the site's main forecast
+        # (moved radar up to SHORT_LEAD minutes, area method beyond)
+        rows = {L: np.zeros((4, 5)) for L in dl.LEADS}
         for f, held in enumerate(folds):
             tr = [s_ for s_ in S if s_[3] not in held]; te = [s_ for s_ in S if s_[3] in held]
             t1 = time.time()
-            net = train(tr, args.cv_epochs)
+            net = train(tr, args.cv_epochs, heavy_weight=args.heavy_weight)
             sc_tr, sc_te = score(net, tr), score(net, te)
             for L in dl.LEADS:
                 if not sc_te[L].sum(): continue
                 rows[L][0] += sc_te[L][best_thr(sc_tr, L)]          # threshold chosen on the training part
                 for s_ in te:
                     if s_[4] == L:
-                        rows[L][1] += counts(s_[0][0].astype(np.float32) >= adv_thr, s_[1], s_[2])
+                        adv = s_[0][0].astype(np.float32) >= adv_thr
+                        rows[L][1] += counts(adv, s_[1], s_[2])
+                        rows[L][2] += counts(s_[5], s_[1], s_[2])
+                        rows[L][3] += counts(adv if L <= SHORT_LEAD else s_[5], s_[1], s_[2])
             print(f"fold {f + 1}/{len(folds)}: {len(held)} periods held out, {len(te)} test samples ({time.time() - t1:.0f}s)", flush=True)
-        print("lead  learned  advection   (CSI on periods left out of training)")
-        pct = lambda c: c[0] / max(1, c.sum())
+        print(f"strong-rain weight {args.heavy_weight}; CSI on periods left out of training, then % of strong-rain"
+              f" cells (>= {HEAVY_MM} mm/h) forecast as rain")
+        print("lead  learned  advection  area   main  |  strong: learned  advection  main")
+        csi_ = lambda c: 100 * c[0] / max(1, c[:3].sum())
+        pod_ = lambda c: 100 * c[3] / max(1, c[4])
         for L in dl.LEADS:
-            if rows[L][0].sum():
-                a, b = pct(rows[L][0]), pct(rows[L][1])
-                report[L] = [round(100 * a, 1), round(100 * b, 1)]
-                print(f"{L:4d}   {100 * a:5.1f}    {100 * b:5.1f}")
-    net = train(S, args.epochs)
+            r = rows[L]
+            if r[0].sum():
+                report[L] = [round(csi_(r[0]), 1), round(csi_(r[1]), 1), round(csi_(r[3]), 1),
+                             round(pod_(r[0]), 1), round(pod_(r[1]), 1), round(pod_(r[3]), 1)]
+                print(f"{L:4d}   {csi_(r[0]):5.1f}    {csi_(r[1]):5.1f}   {csi_(r[2]):5.1f}  {csi_(r[3]):5.1f}  |"
+                      f"          {pod_(r[0]):5.1f}    {pod_(r[1]):5.1f}  {pod_(r[3]):5.1f}")
+    net = train(S, args.epochs, heavy_weight=args.heavy_weight)
     sc = score(net, S)
     thr = [float(CAND[best_thr(sc, L)]) for L in dl.LEADS]
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
@@ -243,7 +265,8 @@ def main():
     info = json.dumps({"frames": n_frames, "samples": len(S), "periods": len(periods),
                        "from": t_from.strftime("%Y-%m-%d %H:%M"), "to": t_to.strftime("%Y-%m-%d %H:%M"),
                        "trained": datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M"), "validation": report,
-                       "folds": len(folds)})
+                       "folds": len(folds), "heavy_weight": args.heavy_weight,
+                       "validation_columns": ["learned", "advection", "main", "strong learned", "strong advection", "strong main"]})
     np.savez(args.out, dil=np.array(Net.DIL), leads=np.array(dl.LEADS), thr=np.array(thr), info=info,
              scale=np.float32(net.scale.item()), adv_thr=np.float32(ADV_THR), **arrs)
     print("saved", args.out, "thresholds", thr)

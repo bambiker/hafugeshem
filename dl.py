@@ -33,8 +33,10 @@ def to_db(mm):
     return np.where(mm >= 0.1, 10 * np.log10(np.maximum(mm, 0.1)), ZERO_DB)
 
 
-def features(frames, U, V, cy, cx, sample_many, leads=LEADS):
-    """frames: {lag_minutes: full-res mm field} for LAGS. Returns {lead: array (C, h, w)} on the coarse grid."""
+def features(frames, U, V, cy, cx, sample_many, leads=LEADS, at_origin=None):
+    """frames: {lag_minutes: full-res mm field} for LAGS. Returns {lead: array (C, h, w)} on the coarse grid.
+    at_origin(lead, xs, ys), if given, is called with each coarse cell's trajectory origin (full-res pixels) and its
+    results are returned as a second dict {lead: (h, w)} (training uses it to score other methods on the same cells)."""
     cf = {lag: (to_db(coarse(f)) - ZERO_DB) / 40.0 for lag, f in frames.items()}   # ~0..1.2
     h, w = next(iter(cf.values())).shape
     yy, xx = np.mgrid[0:h, 0:w]
@@ -53,7 +55,9 @@ def features(frames, U, V, cy, cx, sample_many, leads=LEADS):
             ch.append(ndimage.map_coordinates(cf[lag], [py / DS - 0.5, px / DS - 0.5], order=1, mode="nearest").reshape(h, w))
         ch.append(np.full((h, w), lead / 60.0))
         out[lead] = np.stack(ch).astype(np.float32)
-    return out
+    if at_origin is None:
+        return out
+    return out, {lead: at_origin(lead, *pos[lead]).reshape(h, w) for lead in leads}
 
 
 def truth(f_mm, rain_mm):
