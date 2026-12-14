@@ -589,10 +589,13 @@ document.addEventListener("click", e => {
 function labInfo() {
   const d = LAB && META && META.learned_model; if (!d) return "";
   const when = d.trained ? `${d.trained.slice(8, 10)}/${d.trained.slice(5, 7)} ${d.trained.slice(11, 16)}` : "?";
-  const v = d.validation || {}, at = L => v[L] ? `${L} דק': ${v[L][0]}% מול ${v[L][1]}%` : null;
+  // newer models report [learned, moved radar, main forecast, ...]: compare with the site's main forecast then
+  const v = d.validation || {}, vsMain = Object.values(v).some(r => r.length > 2);
+  const at = L => v[L] ? `${L} דק': ${v[L][0]}% מול ${v[L][vsMain ? 2 : 1]}%` : null;
   const test = [15, 30, 60].map(at).filter(Boolean).join(" · ");
   return `<br>🧪 <b>מודל הלמידה:</b> אומן ב־${when} על ${d.frames} תמונות מכ"ם (${d.periods} תקופות גשם, ${d.from.slice(8, 10)}/${d.from.slice(5, 7)}–${d.to.slice(8, 10)}/${d.to.slice(5, 7)}).` +
-    (test ? ` במבחן האימון (על תקופה שלא ראה), הלמידה מול הזזת המכ"ם בלבד: ${test}` : "");
+    (test ? ` במבחן האימון (על תקופה שלא ראה), הלמידה מול ${vsMain ? "התחזית הראשית" : 'הזזת המכ"ם בלבד'}: ${test}` +
+      (d.heavy_weight > 1 ? ` (גשם חזק קיבל משקל פי ${d.heavy_weight} באימון)` : "") + (d.terrain ? " · כולל גובה וים" : "") : "");
 }
 
 function drawVerification() {
