@@ -628,6 +628,7 @@ function drawVerification() {
   if (!V || !adv.some(v => v !== null)) {
     info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם, אז אין על מה להיבחן 🌤️"
       : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. אנחנו אוספים נתונים בכל יום גשום ⏳";
+    if (LAB) info.innerHTML += labInfo();      // the learned model's info shows even without new checks
     return;
   }
   const when = verPeriod === "recent" ? `נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}`
