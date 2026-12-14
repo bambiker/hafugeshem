@@ -6,6 +6,10 @@ on:
       days:
         description: "days, comma separated (YYYY-MM-DD)"
         default: "2026-12-11,2026-12-12,2026-12-13"
+      breakdown_only:
+        description: "only the breakdown of differences, no scoring"
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -45,4 +49,4 @@ jobs:
           git -C archivedir checkout --quiet "$first^"
           echo "archive at $(git -C archivedir log -1 --format='%h %s %ci')"
           git clone --quiet --depth 1 --branch stats "$url" statsdir
-      - run: python compare_sources.py --files ppi --archive-in archivedir --stats statsdir --days "${{ inputs.days }}"
+      - run: python compare_sources.py --files ppi --archive-in archivedir --stats statsdir --days "${{ inputs.days }}" ${{ inputs.breakdown_only && '--breakdown-only' || '' }}
