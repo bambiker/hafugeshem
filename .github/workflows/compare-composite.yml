@@ -1,0 +1,20 @@
+# One-off: the raw PPI rain against the IMS composite (radars + rain gauges) over the month on the data site.
+name: Compare with the composite radar
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      IMS_USER: ${{ secrets.IMS_USER }}
+      IMS_PASS: ${{ secrets.IMS_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -u compare_composite.py --cache compcache --ppi ppi
