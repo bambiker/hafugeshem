@@ -1,0 +1,22 @@
+# One-off: score the site's forecasts against the IMS composite (radars + rain gauges) over the month.
+name: Score against the composite radar
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      IMS_USER: ${{ secrets.IMS_USER }}
+      IMS_PASS: ${{ secrets.IMS_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Get the stats branch (clutter map)
+        run: git clone --quiet --depth 1 --branch stats "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" statsdir
+      - run: python -u score_composite.py --ppi ppi --cache compcache --stats statsdir
