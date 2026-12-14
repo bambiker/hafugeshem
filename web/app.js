@@ -88,20 +88,35 @@ function rainAt(frame, x, y) {
 }
 
 function wetFrac(frame, x, y, r) {
+  // share of rainy pixels in a (2r+1)^2 box, and the mean rain rate of those rainy pixels
   const [w, h] = META.size, xi = Math.round(x), yi = Math.round(y);
-  if (xi < 0 || yi < 0 || xi >= w || yi >= h) return NaN;
-  let wet = 0, n = 0;
+  if (xi < 0 || yi < 0 || xi >= w || yi >= h) return { p: NaN, wm: NaN };
+  let wet = 0, n = 0, s = 0;
   for (let yy = Math.max(0, yi - r); yy <= Math.min(h - 1, yi + r); yy++)
-    for (let xx = Math.max(0, xi - r); xx <= Math.min(w - 1, xi + r); xx++) { n++; if (frame.mm[yy * w + xx] >= META.rain_mm) wet++; }
-  return wet / n;
+    for (let xx = Math.max(0, xi - r); xx <= Math.min(w - 1, xi + r); xx++) {
+      n++; const v = frame.mm[yy * w + xx]; if (v >= META.rain_mm) { wet++; s += v; }
+    }
+  return { p: wet / n, wm: wet ? s / wet : 0 };
 }
+
+// the forecast is the area method: rain is expected when enough of the area around the place the rain comes
+// from is wet (the share needed drops with the lead time, as the forecast gets vaguer). It beat the plain moved
+// radar from 15 minutes on over a whole month of data. Same thresholds as verify.NB_T.
+const NB_T = m => m <= 15 ? 0.4 : m <= 35 ? 0.3 : 0.2;
 
 function forecast(lat, lon) {
   const last = FRAMES[FRAMES.length - 1];
   let [x, y] = toPx(lat, lon);
   const out = [];
   for (let m = 0; m <= HORIZON; m++) {
-    if (m % 5 === 0) out.push({ t: last.time + m, r: rainAt(last, x, y), p: wetFrac(last, x, y, probRadius(m)) });
+    if (m % 5 === 0) {
+      const r = rainAt(last, x, y), { p, wm } = wetFrac(last, x, y, probRadius(m));
+      // now (m = 0) is what the radar shows; ahead, the area method decides, and the bar shows the rain rate:
+      // where it rains, the moved radar's rate or the mean of the rainy pixels around; where dry, below the line
+      const rain = m === 0 ? r >= META.rain_mm : p >= NB_T(m);
+      const shown = isNaN(r) ? NaN : rain ? Math.max(r, wm) : Math.min(r, META.rain_mm * 0.8);
+      out.push({ t: last.time + m, r: m === 0 ? r : shown, p, rain });
+    }
     const [vx, vy] = motionAt(x, y);   // backward trajectory, one minute per step
     x -= vx; y -= vy;
   }
@@ -124,7 +139,7 @@ function kmh(lat, lon) {
 
 // returns { state: "rain" | "dry" | "none", label, big, detail, sentence (for sharing) }
 function verdict(fc, now) {
-  const thr = META.rain_mm, wet = r => r >= thr;
+  const wet = p => p.rain;
   const future = fc.filter(p => p.t >= now - 2);
   if (!future.length)
     return { state: "none", label: "😴 המכ\"ם קצת מנמנם", big: "רגע…", detail: "הנתונים האחרונים ישנים מדי בשביל תחזית. נסו לרענן עוד כמה דקות.", sentence: "נתוני המכ\"ם לא עדכניים כרגע" };
@@ -132,11 +147,11 @@ function verdict(fc, now) {
     return { state: "none", label: "🛰️ מחוץ לטווח", big: "אין נתונים", detail: "המקום הזה רחוק מדי מהמכ\"ם. נסו מקום קרוב יותר.", sentence: "אין נתוני מכ\"ם למקום הזה" };
   const inMin = p => Math.max(0, Math.round(p.t - now));
   const minsText = m => m <= 1 ? "ממש עוד רגע" : `בעוד ${m} דק'`;
-  if (wet(future[0].r)) {
-    const stop = future.find(p => !wet(p.r));
+  if (wet(future[0])) {
+    const stop = future.find(p => !wet(p));
     if (!stop) return { state: "rain", label: "☔ יורד עכשיו", big: "אין הפוגה באופק", detail: "נראה שהגשם נשאר איתנו לפחות שעה וחצי. מטרייה, מגפיים ותה חם ☕",
                         sentence: "יורד גשם, ולא צפויה הפסקה בשעה וחצי הקרובות" };
-    const back = future.find(p => p.t > stop.t && wet(p.r));
+    const back = future.find(p => p.t > stop.t && wet(p));
     const last = future[future.length - 1];
     const detail = `בערך ב־${hhmm(stop.t)}. ` + (back
       ? `אחר כך יש חלון יבש של כ־${back.t - stop.t} דק' (עד ${hhmm(back.t)}) – זה הזמן לצאת 🏃`
@@ -144,7 +159,7 @@ function verdict(fc, now) {
     return { state: "rain", label: "☔ יורד עכשיו · ההפוגה מתקרבת", big: minsText(inMin(stop)), detail,
              sentence: `יורד גשם. צפוי להיפסק בעוד כ־${inMin(stop)} דקות (${hhmm(stop.t)})` + (back ? `, וחוזר בערך ב־${hhmm(back.t)}` : "") };
   }
-  const next = future.find(p => wet(p.r));
+  const next = future.find(p => wet(p));
   if (!next) return { state: "dry", label: "☀️ יבש עכשיו", big: "שקט באופק", detail: "לא רואים גשם בשעה וחצי הקרובות. אפשר לצאת בראש שקט 😎",
                       sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
   return { state: "dry", label: "🌤️ יבש עכשיו · גשם בדרך", big: minsText(inMin(next)),
@@ -184,7 +199,7 @@ function draw(obs, fc, now) {
   // bars
   pts.forEach((p, i) => {
     if (!isNaN(p.r)) {
-      g.fillStyle = p.past ? "#cbd5e1" : (p.r >= META.rain_mm ? "#2563eb" : "#86efac");
+      g.fillStyle = p.past ? "#cbd5e1" : ((p.rain ?? p.r >= META.rain_mm) ? "#2563eb" : "#86efac");
       const top = yv(Math.max(p.r, 0.03));
       g.beginPath();
       if (g.roundRect) g.roundRect(xv(p.t) - bw / 2, top, bw, H - pad.b - top, [Math.min(3, bw / 2), Math.min(3, bw / 2), 0, 0]);
@@ -575,7 +590,7 @@ function labInfo() {
   const v = d.validation || {}, at = L => v[L] ? `${L} דק': ${v[L][0]}% מול ${v[L][1]}%` : null;
   const test = [15, 30, 60].map(at).filter(Boolean).join(" · ");
   return `<br>🧪 <b>מודל הלמידה:</b> אומן ב־${when} על ${d.frames} תמונות מכ"ם (${d.periods} תקופות גשם, ${d.from.slice(8, 10)}/${d.from.slice(5, 7)}–${d.to.slice(8, 10)}/${d.to.slice(5, 7)}).` +
-    (test ? ` במבחן האימון (על תקופה שלא ראה), הלמידה מול הפוגשם: ${test}` : "");
+    (test ? ` במבחן האימון (על תקופה שלא ראה), הלמידה מול הזזת המכ"ם בלבד: ${test}` : "");
 }
 
 function drawVerification() {
@@ -588,13 +603,17 @@ function drawVerification() {
   // only when ECMWF covers most lead times; otherwise the lines would stop after a few points
   const ecmMode = !!V && (pick("g_ecmwf") || []).filter(v => v !== null).length >= 8;
   document.getElementById("ecmlegend").hidden = !ecmMode;
-  const adv = pick(ecmMode ? "g_advection" : "advection"), per = pick(ecmMode ? "g_persistence" : "persistence");
+  // "הפוגשם" is the forecast the site gives: the area method (since 14/12). The plain moved radar it replaced is
+  // kept as a hidden line for comparison (toggle key "area", for the old "ניסוי: לפי השטח" toggle)
+  let adv = pick(ecmMode ? "g_area" : "area");
+  if (!adv.some(v => v !== null)) adv = pick(ecmMode ? "g_advection" : "advection");   // older data without it
+  const per = pick(ecmMode ? "g_persistence" : "persistence");
   const ecm = ecmMode ? pick("g_ecmwf") : [];
   const dec = pick(ecmMode ? "g_decay" : "decay") || [];
   document.getElementById("declegend").hidden = !dec.some(v => v !== null);
   const gro = pick(ecmMode ? "g_growth" : "growth") || [];
   document.getElementById("grolegend").hidden = !gro.some(v => v !== null);
-  const area = pick(ecmMode ? "g_area" : "area") || [], smo = pick(ecmMode ? "g_smooth" : "smooth") || [];
+  const area = pick(ecmMode ? "g_advection" : "advection") || [], smo = pick(ecmMode ? "g_smooth" : "smooth") || [];
   document.getElementById("arealegend").hidden = !area.some(v => v !== null);
   document.getElementById("smolegend").hidden = !smo.some(v => v !== null);
   const lrn = pick(ecmMode ? "g_learned" : "learned") || [];
