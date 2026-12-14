@@ -290,7 +290,11 @@
         </span>
       </div>
       <div id="verinfo" class="note" style="margin:0 0 8px"></div>
-      <canvas id="verchart" style="width:100%;height:240px;display:block"></canvas>
+      <div id="verwrap" style="position:relative">
+        <canvas id="verchart" style="width:100%;height:240px;display:block;touch-action:pan-y"></canvas>
+        <div id="verx" hidden style="position:absolute;top:12px;bottom:34px;width:0;border-left:1.5px dashed #98a2b3;pointer-events:none"></div>
+        <div id="vertip" hidden dir="rtl" style="position:absolute;top:6px;pointer-events:none;background:rgba(255,255,255,.96);border:1px solid #e4e7ec;border-radius:10px;box-shadow:0 4px 14px rgba(16,24,40,.12);padding:7px 10px;font-size:12px;line-height:1.55;white-space:nowrap;z-index:5"></div>
+      </div>
       <div class="legend">
         <span class="tog" data-line="adv"><span class="sw" style="background:#2563eb"></span>הפוגשם</span>
         <span class="tog" data-line="per"><span class="sw" style="background:#94a3b8"></span>"מה שהיה הוא שיהיה"</span>
@@ -301,7 +305,7 @@
         <span id="dllegend" class="tog" data-line="dl" hidden><span class="sw" style="background:#65a30d"></span>ניסוי: למידה עמוקה</span>
         <span id="ecmlegend" class="tog" data-line="ecm"><span class="sw" style="background:#e8710a"></span>תחזית (ECMWF)</span>
       </div>
-      <div class="note" style="margin-top:6px">לחצו על שם של קו כדי להציג או להסתיר אותו.</div>
+      <div class="note" style="margin-top:6px">לחצו על שם של קו כדי להציג או להסתיר אותו. העבירו את העכבר מעל הגרף (או געו בו בטלפון) כדי לראות את האחוזים של כל השיטות.</div>
     </div>
   </details>
 </main>

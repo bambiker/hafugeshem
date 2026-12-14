@@ -629,6 +629,7 @@ function drawVerification() {
     info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם, אז אין על מה להיבחן 🌤️"
       : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. אנחנו אוספים נתונים בכל יום גשום ⏳";
     if (LAB) info.innerHTML += labInfo();      // the learned model's info shows even without new checks
+    VCHART = null; showVerTip(null);
     return;
   }
   const when = verPeriod === "recent" ? `נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}`
@@ -651,6 +652,11 @@ function drawVerification() {
     if (!dash) arr.forEach((v, i) => { if (v !== null) { g.beginPath(); g.arc(xv(L[i]), yv(v), 3, 0, 7); g.fill(); } });
   };
   const on = k => SHOWN.has(k), none = [];
+  // for the tooltip: every line that is drawn, with its values per lead
+  VCHART = { L, xv, W, series: [["adv", adv, "#2563eb"], ["per", per, "#94a3b8"], ["ecm", ecmMode ? ecm : none, "#e8710a"],
+    ["dec", dec, "#6941c6"], ["gro", gro, "#0e9384"], ["smo", smo, "#a15c07"], ["area", area, "#dd2590"],
+    ["dl", LAB ? lrn : none, "#65a30d"]].filter(([k, arr]) => on(k) && arr.some(v => v !== null)) };
+  if (verTipI != null) showVerTip(verTipI);
   document.querySelectorAll(".legend .tog").forEach(el => el.classList.toggle("off", !on(el.dataset.line)));
   line(on("per") ? per : none, "#94a3b8", 2);
   if (ecmMode && on("ecm")) line(ecm, "#e8710a", 2.5);
@@ -668,6 +674,36 @@ function drawVerification() {
     if (p != null) { g.fillStyle = ecmMode ? "#e8710a" : "#667085"; g.fillText(p.toFixed(0) + "%", xv(L[i]), yv(p) + (aAbove ? 16 : -8)); }
   });
 }
+// tooltip: hover (or touch) the chart to see every line's value at that lead time
+let VCHART = null, verTipI = null;
+function showVerTip(i) {
+  const tip = document.getElementById("vertip"), vx = document.getElementById("verx");
+  if (!VCHART || i == null || i >= VCHART.L.length) { tip.hidden = vx.hidden = true; verTipI = null; return; }
+  verTipI = i;
+  const name = k => (document.querySelector(`.legend .tog[data-line="${k}"]`)?.textContent || k).trim();
+  const rows = VCHART.series.map(([k, arr, col]) => [name(k), arr[i], col]).filter(r => r[1] != null).sort((a, b) => b[1] - a[1]);
+  if (!rows.length) { tip.hidden = vx.hidden = true; return; }
+  tip.innerHTML = `<b>${VCHART.L[i]} דקות קדימה</b>` + rows.map(([n, v, col]) =>
+    `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${col};margin-left:6px"></span>${n}: <b>${v.toFixed(1)}%</b></div>`).join("");
+  const x = VCHART.xv(VCHART.L[i]);
+  vx.style.left = x + "px"; vx.hidden = false; tip.hidden = false;
+  const tw = tip.offsetWidth;   // put the box on the side of the line with more room
+  tip.style.left = (x + 12 + tw < VCHART.W ? x + 12 : Math.max(0, x - 12 - tw)) + "px";
+}
+(() => {
+  const c = document.getElementById("verchart");
+  const at = e => {
+    if (!VCHART) return null;
+    const r = c.getBoundingClientRect(), px = e.clientX - r.left;
+    let best = 0;
+    VCHART.L.forEach((t, k) => { if (Math.abs(VCHART.xv(t) - px) < Math.abs(VCHART.xv(VCHART.L[best]) - px)) best = k; });
+    return best;
+  };
+  c.addEventListener("pointermove", e => showVerTip(at(e)));
+  c.addEventListener("pointerdown", e => showVerTip(at(e)));
+  c.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") showVerTip(null); });
+  document.addEventListener("pointerdown", e => { if (!document.getElementById("verwrap").contains(e.target)) showVerTip(null); });
+})();
 ["verperiod", "vermetric"].forEach(id => document.getElementById(id).addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   document.querySelectorAll(`#${id} button`).forEach(x => x.classList.toggle("on", x === b));
