@@ -7,6 +7,10 @@ on:
       heavy_weight:
         description: "How much more cells with strong rain (>= 2 mm/h) count in training (1 = like the rest)"
         default: "1"
+      terrain:
+        description: "Also give the network the ground the rain crosses (height, ridges, sea)"
+        type: boolean
+        default: false
       push:
         description: "Put the new model on the site (else only keep it as a downloadable file)"
         type: boolean
@@ -16,7 +20,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: train-${{ inputs.heavy_weight || '1' }}
+  group: train-${{ inputs.heavy_weight || '1' }}-${{ inputs.terrain || false }}
   cancel-in-progress: false
 jobs:
   train:
@@ -42,11 +46,11 @@ jobs:
           PY
       # the weekly run skips weeks without new rain (and the whole summer); a manual run always trains
       - if: steps.new.outputs.train == 'true' || github.event_name == 'workflow_dispatch'
-        run: python train_dl.py --archive archivedir --epochs 20 --cv-epochs 10 --heavy-weight "${{ inputs.heavy_weight || '1' }}"
+        run: python train_dl.py --archive archivedir --epochs 20 --cv-epochs 10 --heavy-weight "${{ inputs.heavy_weight || '1' }}" ${{ inputs.terrain && '--terrain' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: model-weight-${{ inputs.heavy_weight || '1' }}
+          name: model-weight-${{ inputs.heavy_weight || '1' }}${{ inputs.terrain && '-terrain' || '' }}
           path: model/dl.npz
           retention-days: 14
       - name: Commit the new weights

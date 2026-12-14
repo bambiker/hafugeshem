@@ -21,6 +21,7 @@ import dl
 from verify import box_mean, NB_R, NB_T
 
 LEVELS = sorted(n.CB_MM)
+USE_TERRAIN = False                # set from --terrain: add the ground channels (dl.features)
 SHORT_LEAD = 10                    # the site's main forecast: moved radar up to here, area method beyond (app.js)
 HEAVY_MM = 2.0                     # "strong rain" for the loss weight and the strong-rain hit rate
 ADV_THR = (10 * np.log10(m.RAIN_MM) - dl.ZERO_DB) / 40.0       # channel-0 value of the rain threshold
@@ -99,7 +100,7 @@ def build_samples(frames, max_origins=300):
         wet0 = (frames[t0] >= m.RAIN_MM).astype(np.float32)
         area_at = lambda L, xs, ys: np.nan_to_num(box_mean(wet0, xs, ys, NB_R[L]), nan=0.0) >= NB_T(L)
         feats, area = dl.features({lag: frames[t0 - timedelta(minutes=lag)] for lag in dl.LAGS}, U, V, cy, cx,
-                                  sample_many, targets, at_origin=area_at)
+                                  sample_many, targets, at_origin=area_at, use_terrain=USE_TERRAIN)
         for L in targets:
             X = feats[L]
             fut = dl.coarse(frames[t0 + timedelta(minutes=L)])
@@ -114,7 +115,8 @@ def build_samples(frames, max_origins=300):
 class Net(nn.Module):
     DIL = [1, 2, 4, 8, 1]
 
-    def __init__(self, cin=4, w=16):
+    def __init__(self, cin=None, w=16):
+        cin = cin or 4 + (dl.N_TERRAIN if USE_TERRAIN else 0)
         super().__init__()
         self.c = nn.ModuleList([nn.Conv2d(cin, w, 3, padding=1, dilation=1), nn.Conv2d(w, w, 3, padding=2, dilation=2),
                                 nn.Conv2d(w, w, 3, padding=4, dilation=4), nn.Conv2d(w, w, 3, padding=8, dilation=8),
@@ -200,7 +202,10 @@ def main():
     ap.add_argument("--epochs", type=int, default=25); ap.add_argument("--max-origins", type=int, default=450)
     ap.add_argument("--cv-epochs", type=int, default=10); ap.add_argument("--heavy-weight", type=float, default=1.0)
     ap.add_argument("--out", default=dl.MODEL_PATH)
+    ap.add_argument("--terrain", action="store_true", help="also give the network the ground the rain crosses")
     args = ap.parse_args()
+    global USE_TERRAIN
+    USE_TERRAIN = args.terrain
     frames = load(args)
     S = build_samples(frames, args.max_origins)
     periods = sorted({s[3] for s in S})
@@ -265,7 +270,7 @@ def main():
     info = json.dumps({"frames": n_frames, "samples": len(S), "periods": len(periods),
                        "from": t_from.strftime("%Y-%m-%d %H:%M"), "to": t_to.strftime("%Y-%m-%d %H:%M"),
                        "trained": datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M"), "validation": report,
-                       "folds": len(folds), "heavy_weight": args.heavy_weight,
+                       "folds": len(folds), "heavy_weight": args.heavy_weight, "terrain": USE_TERRAIN,
                        "validation_columns": ["learned", "advection", "main", "strong learned", "strong advection", "strong main"]})
     np.savez(args.out, dil=np.array(Net.DIL), leads=np.array(dl.LEADS), thr=np.array(thr), info=info,
              scale=np.float32(net.scale.item()), adv_thr=np.float32(ADV_THR), **arrs)

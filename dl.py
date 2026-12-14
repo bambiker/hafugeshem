@@ -22,6 +22,18 @@ ZERO_DB = -15.0
 LAGS = (0, 5, 10)                 # minutes before the origin
 LEADS = list(range(5, 61, 5))
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model", "dl.npz")
+TERRAIN_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model", "terrain.npz")   # terrain.py
+N_TERRAIN = 5                     # extra channels when the model uses the ground (see features)
+_TERRAIN = None
+
+
+def terrain():
+    """(height in km, sea 0..1) on the coarse grid."""
+    global _TERRAIN
+    if _TERRAIN is None:
+        z = np.load(TERRAIN_PATH)
+        _TERRAIN = (z["height"].astype(np.float32) / 1000.0, z["sea"].astype(np.float32))
+    return _TERRAIN
 
 
 def coarse(f):
@@ -33,10 +45,14 @@ def to_db(mm):
     return np.where(mm >= 0.1, 10 * np.log10(np.maximum(mm, 0.1)), ZERO_DB)
 
 
-def features(frames, U, V, cy, cx, sample_many, leads=LEADS, at_origin=None):
+def features(frames, U, V, cy, cx, sample_many, leads=LEADS, at_origin=None, use_terrain=False):
     """frames: {lag_minutes: full-res mm field} for LAGS. Returns {lead: array (C, h, w)} on the coarse grid.
     at_origin(lead, xs, ys), if given, is called with each coarse cell's trajectory origin (full-res pixels) and its
-    results are returned as a second dict {lead: (h, w)} (training uses it to score other methods on the same cells)."""
+    results are returned as a second dict {lead: (h, w)} (training uses it to score other methods on the same cells).
+    use_terrain adds the ground the rain crosses on its way to each cell (heights in km):
+      height at the cell, height at the cell minus where the rain comes from (> 0: it climbs, < 0: it comes down),
+      highest ground on the way minus the cell (> 0: a ridge was crossed, rain shadow), sea at the cell,
+      share of the way over sea."""
     cf = {lag: (to_db(coarse(f)) - ZERO_DB) / 40.0 for lag, f in frames.items()}   # ~0..1.2
     h, w = next(iter(cf.values())).shape
     yy, xx = np.mgrid[0:h, 0:w]
@@ -47,6 +63,16 @@ def features(frames, U, V, cy, cx, sample_many, leads=LEADS, at_origin=None):
         vx, vy = sample_many(U, V, cy, cx, xs, ys)
         xs, ys = xs - vx, ys - vy
         pos[minute] = (xs.copy(), ys.copy())
+    if use_terrain:
+        H, SEA = terrain()
+        at = lambda f, px, py: ndimage.map_coordinates(f, [py / DS - 0.5, px / DS - 0.5], order=1, mode="nearest")
+        h0, s0 = at(H, *pos[0]), at(SEA, *pos[0])
+        hmax, ssum = h0.copy(), s0.copy()
+        ground, want = {}, set(leads)
+        for minute in range(1, max(leads) + 1):
+            hm = at(H, *pos[minute]); ssum += at(SEA, *pos[minute]); hmax = np.maximum(hmax, hm)
+            if minute in want:
+                ground[minute] = [g.reshape(h, w) for g in (h0, h0 - hm, hmax - h0, s0, ssum / (minute + 1))]
     out = {}
     for lead in leads:
         ch = []
@@ -54,6 +80,8 @@ def features(frames, U, V, cy, cx, sample_many, leads=LEADS, at_origin=None):
             px, py = pos[lead + lag]
             ch.append(ndimage.map_coordinates(cf[lag], [py / DS - 0.5, px / DS - 0.5], order=1, mode="nearest").reshape(h, w))
         ch.append(np.full((h, w), lead / 60.0))
+        if use_terrain:
+            ch += ground[lead]
         out[lead] = np.stack(ch).astype(np.float32)
     if at_origin is None:
         return out
@@ -90,6 +118,7 @@ class Model:
         self.thr = {int(l): float(t) for l, t in zip(z["leads"], z["thr"])}
         self.info = str(z["info"]) if "info" in z else ""
         self.scale, self.adv_thr = float(z["scale"]), float(z["adv_thr"])
+        self.terrain = self.layers[0][0].shape[1] > 4          # trained with the ground channels
 
     def prob(self, x):
         """Residual network: the advection forecast (channel 0) plus a learned correction."""

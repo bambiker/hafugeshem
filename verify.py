@@ -84,7 +84,8 @@ def verify_each(allf, snaps, only=None):
         # learned model (experimental): probability maps on the coarse grid for every lead, from t0, t0-5, t0-10
         dlp = {}
         if DL.ok and i >= 2:
-            feats = dl.features({lag: allf[i - lag // 5][1] for lag in dl.LAGS}, U, V, cy, cx, sample_many)
+            feats = dl.features({lag: allf[i - lag // 5][1] for lag in dl.LAGS}, U, V, cy, cx, sample_many,
+                                use_terrain=DL.terrain)
             dlp = {L: DL.prob(x) for L, x in feats.items()}
 
         def dl_fc(X, Y, lead):
