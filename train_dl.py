@@ -220,7 +220,7 @@ def main():
     # samples each); the network is trained without one group and scored on it, for each group in turn. Scores are
     # pooled hits / misses / false alarms on the coarse grid cells, the same cells for the network and advection.
     folds = []
-    if len(periods) >= 2:
+    if len(periods) >= 2 and args.cv_epochs > 0:      # --cv-epochs 0: only the final model, no validation
         k_folds = min(4, len(periods))
         per_p = {p: sum(1 for s_ in S if s_[3] == p) for p in periods}
         cum, total = 0, sum(per_p.values())

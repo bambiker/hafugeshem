@@ -11,6 +11,10 @@ on:
         description: "Also give the network the ground the rain crosses (height, ridges, sea)"
         type: boolean
         default: false
+      validate:
+        description: "Also test on rain periods left out (about half the run time)"
+        type: boolean
+        default: true
       push:
         description: "Put the new model on the site (else only keep it as a downloadable file)"
         type: boolean
@@ -20,7 +24,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: train-${{ inputs.heavy_weight || '1' }}-${{ inputs.terrain || false }}
+  group: train-${{ inputs.heavy_weight || '1' }}-${{ inputs.terrain || false }}-${{ inputs.validate }}
   cancel-in-progress: false
 jobs:
   train:
@@ -46,7 +50,7 @@ jobs:
           PY
       # the weekly run skips weeks without new rain (and the whole summer); a manual run always trains
       - if: steps.new.outputs.train == 'true' || github.event_name == 'workflow_dispatch'
-        run: python train_dl.py --archive archivedir --epochs 20 --cv-epochs 10 --heavy-weight "${{ inputs.heavy_weight || '1' }}" ${{ inputs.terrain && '--terrain' || '' }}
+        run: python train_dl.py --archive archivedir --epochs 20 --cv-epochs ${{ (github.event_name != 'workflow_dispatch' || inputs.validate) && '10' || '0' }} --heavy-weight "${{ inputs.heavy_weight || '1' }}" ${{ inputs.terrain && '--terrain' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
