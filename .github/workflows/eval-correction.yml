@@ -1,0 +1,22 @@
+# One-off: how well the composite (radars + rain gauges) can correct the raw radar's rain amounts.
+name: Check correcting rain amounts with the composite
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      IMS_USER: ${{ secrets.IMS_USER }}
+      IMS_PASS: ${{ secrets.IMS_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Get the stats branch (clutter map)
+        run: git clone --quiet --depth 1 --branch stats "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" statsdir
+      - run: python -u eval_correction.py --ppi ppi --cache compcache --stats statsdir
