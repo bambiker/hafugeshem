@@ -1,0 +1,26 @@
+# One-off: which motion gives the best forecast (tile sizes, ECMWF wind, blends), over the month in the archive.
+name: Check motion methods
+on:
+  workflow_dispatch:
+    inputs:
+      every:
+        description: "score every n-th origin (1 = every 10 minutes of rain)"
+        default: "1"
+permissions:
+  contents: read
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt scipy
+      - name: Get the archive and stats branches
+        run: |
+          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git clone --quiet --depth 1 --branch archive "$url" archivedir
+          git clone --quiet --depth 1 --branch stats "$url" statsdir
+      - run: python -u eval_motion.py --archive-in archivedir --stats statsdir --every ${{ inputs.every }}
