@@ -1,4 +1,5 @@
 # One-off: which motion gives the best forecast (tile sizes, ECMWF wind, blends), over the month in the archive.
+# The ECMWF wind is fetched once, then 4 jobs score a quarter of the forecasts each, then the totals are combined.
 name: Check motion methods
 on:
   workflow_dispatch:
@@ -8,19 +9,63 @@ on:
         default: "1"
 permissions:
   contents: read
+env:
+  CLONE: |
+    url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+    git clone --quiet --depth 1 --branch archive "$url" archivedir
+    git clone --quiet --depth 1 --branch stats "$url" statsdir
 jobs:
-  score:
+  wind:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt scipy
-      - name: Get the archive and stats branches
-        run: |
-          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
-          git clone --quiet --depth 1 --branch archive "$url" archivedir
-          git clone --quiet --depth 1 --branch stats "$url" statsdir
-      - run: python -u eval_motion.py --archive-in archivedir --stats statsdir --every ${{ inputs.every }}
+      - run: bash -c "$CLONE"
+      - run: python -u eval_motion.py --archive-in archivedir --stats statsdir --wind wind.pkl --wind-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wind
+          path: wind.pkl
+  score:
+    needs: wind
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt scipy
+      - run: bash -c "$CLONE"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wind
+      - run: python -u eval_motion.py --archive-in archivedir --stats statsdir --wind wind.pkl --every ${{ inputs.every }} --part ${{ matrix.part }}/4 --out part${{ matrix.part }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part${{ matrix.part }}
+          path: part${{ matrix.part }}.json
+  combine:
+    needs: score
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt scipy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part*
+          merge-multiple: true
+      - run: ls; python -u eval_motion.py --archive-in x --stats x --combine part*.json

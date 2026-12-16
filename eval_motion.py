@@ -169,7 +169,14 @@ def main():
     ap.add_argument("--archive-in", required=True); ap.add_argument("--stats", required=True)
     ap.add_argument("--every", type=int, default=2, help="score every n-th origin group")
     ap.add_argument("--max-origins", type=int, default=0)
+    ap.add_argument("--part", default="0/1", help="i/n: score every n-th origin starting at i (parallel jobs)")
+    ap.add_argument("--out", help="save the summed counts here (json)")
+    ap.add_argument("--combine", nargs="*", help="only print the tables from these saved files")
+    ap.add_argument("--wind", help="pickle of the ECMWF wind: loaded if it exists, else fetched and saved there")
+    ap.add_argument("--wind-only", action="store_true", help="just fetch the wind into --wind")
     args = ap.parse_args()
+    if args.combine:
+        return report(*merge(args.combine))
     src = backfill.sources(argparse.Namespace(files=None, archive_in=args.archive_in))
     times = sorted(src)
     print(f"{len(times)} frames, {times[0]} .. {times[-1]}", flush=True)
@@ -179,15 +186,25 @@ def main():
     # origins: 30 minutes of history and the next hour all present, rain around, one every 10 minutes
     origins = [t for t in times if t.minute % 10 == 0 and all(t + k * backfill.FIVE in have for k in range(-6, 13))]
     origins = origins[::args.every]
+    pi, pn = map(int, args.part.split("/"))
+    origins = origins[pi::pn]
     if args.max_origins:
         origins = origins[:args.max_origins]
     print(len(origins), "origins", flush=True)
     t_a = time.time()
-    wind = {}
+    import os, pickle
+    if args.wind and os.path.exists(args.wind):
+        wind = pickle.load(open(args.wind, "rb"))
+    else:
+        wind = {}
+        for lv in (700, 850):
+            wind[lv] = nwp_wind(f"{times[0]:%Y-%m-%d}", f"{times[-1]:%Y-%m-%d}", lv)
+        if args.wind:
+            pickle.dump(wind, open(args.wind, "wb"))
     for lv in (700, 850):
-        wind[lv] = nwp_wind(f"{times[0]:%Y-%m-%d}", f"{times[-1]:%Y-%m-%d}", lv)
         print(f"ECMWF {lv} hPa: {len(wind[lv])} hours ({time.time() - t_a:.0f}s)", flush=True)
-    V = ["per", "cur", "t64", "t32", "t20", "nwp", "nwp850", "mix50", "ramp", "t32ramp"]
+    if args.wind_only:
+        return
     tot = {(v, meth): np.zeros((len(LEADS), 3)) for v in V for meth in ("adv", "nb")}
     speed = {v: [] for v in ("cur", "t32", "t20", "nwp")}
     gy, gx = np.mgrid[100:840:6, 100:840:6]
@@ -247,10 +264,39 @@ def main():
                 p = verify.box_mean(wet0, x, y, verify.NB_R[minute])
                 add((v, "nb"), np.where(np.isnan(p), np.nan, (p >= verify.NB_T(minute)) * 1e3))
         if k % 25 == 0:
-            print(f"  {k}/{len(origins)} origins ({time.time() - t1:.0f}s)", flush=True)
+            import resource
+            print(f"  {k}/{len(origins)} origins ({time.time() - t1:.0f}s, {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024} MB)", flush=True)
+        if args.out and k % 100 == 0:
+            save(args.out, tot, speed, used, origins)
+    if args.out:
+        save(args.out, tot, speed, used, origins)
+    report(tot, speed, used, f"{origins[0]:%d/%m} .. {origins[-1]:%d/%m}")
+
+
+V = ["per", "cur", "t64", "t32", "t20", "nwp", "nwp850", "mix50", "ramp", "t32ramp"]
+
+
+def save(path, tot, speed, used, origins):
+    json.dump({"tot": {f"{v}|{mth}": c.tolist() for (v, mth), c in tot.items()}, "speed": speed, "used": used,
+               "span": f"{origins[0]:%d/%m} .. {origins[-1]:%d/%m}"}, open(path, "w"))
+
+
+def merge(paths):
+    tot, speed, used, spans = {}, {}, 0, []
+    for p in paths:
+        d = json.load(open(p))
+        for k, c in d["tot"].items():
+            v, mth = k.split("|"); tot[(v, mth)] = tot.get((v, mth), 0) + np.array(c)
+        for v, s in d["speed"].items():
+            speed.setdefault(v, []).extend(s)
+        used += d["used"]; spans.append(d["span"])
+    return tot, speed, used, ", ".join(spans)
+
+
+def report(tot, speed, used, span):
 
     csi = lambda c: 100 * c[0] / max(c.sum(), 1)
-    print(f"\n{used} forecasts scored (every {args.every * 10} minutes of rain), {origins[0]:%d/%m} .. {origins[-1]:%d/%m}")
+    print(f"\n{used} forecasts scored, {span}")
     show = [5, 10, 15, 20, 30, 45, 60]
     for meth, title in (("adv", "moved radar"), ("nb", "area method (the site from 15 minutes)")):
         print(f"\n=== success (CSI %) by lead, {title} ===")
