@@ -19,6 +19,7 @@ import declutter
 import growth
 import dl
 import imsdata
+import rainfix
 
 IL = ZoneInfo("Asia/Jerusalem")
 STATS_EVERY = timedelta(minutes=15)
@@ -213,10 +214,21 @@ if radar_active:
     U, V, ok, (cy, cx) = m.motion_field(fields)
 
 
+    # rain amounts on the map: corrected with the IMS composite (radars + gauges), which shows several times
+    # more rain than the raw scan. Only amounts change (dry stays dry), and only on the map: the motion,
+    # the forecasts' rain/no-rain checks and the stats use the frames as they are.
+    fix = None
+    if source == "data site":
+        try:
+            fix, meta["rain_fix"] = rainfix.for_site(dict(allf), now_il)
+        except Exception as e:
+            print("rain amounts: not corrected:", e)
+
     frames = []
     for t, f in allf[-19:]:          # 90 minutes of radar for the map (each frame ~9 KB)
         name = f"rain_{t:%Y%m%d%H%M}.png"
-        Image.fromarray(levels(f), "L").save(os.path.join(out, "data", name), optimize=True)
+        shown = rainfix.apply(fix, f, m.RAIN_MM) if fix else f
+        Image.fromarray(levels(shown), "L").save(os.path.join(out, "data", name), optimize=True)
         frames.append({"time": t.strftime(TFMT), "file": "data/" + name})   # Israel local time
 
     snaps = nwp.update(stats_dir, now_il)

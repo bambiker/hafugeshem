@@ -89,3 +89,40 @@ def comp_on_site(png, idx):
     c = cc.decode_comp(png)
     f = np.where(ok, c[ri, ci], 0.0).astype(np.float32)
     return np.roll(np.roll(f, SHIFT[0], 0), SHIFT[1], 1)
+
+
+def for_site(frames, now_il, log=print):
+    """The model for the live build. frames: {Israel time: cleaned raw mm/h}. Uses the newest HISTORY
+    composites whose two raw scans are in frames. Returns (model or None, info for nowcast.json)."""
+    import html as _h, re, urllib.parse
+    from concurrent.futures import ThreadPoolExecutor
+    import imsdata
+    import compare_composite as cc
+    page = urllib.parse.unquote(_h.unescape(imsdata._curl(cc.COMP, timeout=60).decode("utf-8", "replace")))
+    names = {cc.comp_time(f"radar280comp_{s}.png"): f"radar280comp_{s}.png" for s in set(cc.COMP_RE.findall(page))}
+    use = [c for c in sorted(names) if c <= now_il and all(t in frames for t in window(c))][-HISTORY:]
+    if not use:
+        log("rain amounts: no composite matches the frames; not corrected")
+        return None, None
+    with ThreadPoolExecutor(6) as ex:
+        pngs = list(ex.map(lambda c: imsdata._curl(cc.COMP + names[c], timeout=60), use))
+    idx = cc.site_to_comp_index()
+    pairs = []
+    for c, png in zip(use, pngs):
+        a, b = window(c)
+        pairs.append(((frames[a] + frames[b]) / 2, comp_on_site(png, idx)))
+    shape = pairs[0][0].shape
+    valid = idx[2] & np.roll(np.roll(idx[2], SHIFT[0], 0), SHIFT[1], 1)
+    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
+    rx, ry = cc.n.to_px(cc.LAT0, cc.LON0, shape[1], shape[0])
+    inside = valid & (np.hypot(xx + 0.5 - rx, yy + 0.5 - ry) * PX_KM <= 150)
+    model = learn(pairs, inside)
+    info = {"composites": [c.strftime("%Y-%m-%dT%H:%M:00") for c in use]}
+    if model is None:
+        log(f"rain amounts: too little rain in {len(use)} composites; not corrected")
+        return None, info
+    info.update({"factor": round(model["g"], 2), "by_strength": {f"{lo:g}": round(float(f), 2)
+                 for lo, f in zip(BINS, model["f"])}})
+    log(f"rain amounts: x{model['g']:.2f} overall from {len(use)} composites up to {use[-1]:%H:%M}; "
+        f"by strength {np.round(model['f'], 1).tolist()}")
+    return model, info
