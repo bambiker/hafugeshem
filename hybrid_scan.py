@@ -22,6 +22,7 @@ import compare_composite as cc
 PVOL_RE = re.compile(r"iltlv\.(\d{8})T(\d{6})Z\.PVOL\.h5")
 N, PX = 940, 595.21
 MAX_EL = 8                  # elevations used: 0.3 .. 4.5 deg
+N_EL = 5                    # read from the site by byte ranges: 0.3, 0.5, 0.9, 1.5, 2.2 deg
 HMAX = 3.0                  # km, highest beam centre allowed
 KR = 4 / 3 * 6371.0         # effective earth radius, km
 SHIFT = (-4, 0)
@@ -69,6 +70,62 @@ class Grid:
         return out
 
 
+class RangeFile(io.RawIOBase):
+    """A remote file read by byte ranges, in blocks, for h5py: a volume file is ~8 MB, but the four lowest
+    sweeps' clutter-filtered reflectivity and the metadata to find it are ~3% of it."""
+    def __init__(self, fetch, size, block=8192):
+        self.fetch, self.size, self.block, self.pos, self.cache, self.got, self.calls = fetch, size, block, 0, {}, 0, 0
+    def readable(self): return True
+    def seekable(self): return True
+    def tell(self): return self.pos
+    def seek(self, off, whence=0):
+        self.pos = off if whence == 0 else self.pos + off if whence == 1 else self.size + off
+        return self.pos
+    def readinto(self, b):
+        n = min(len(b), self.size - self.pos)
+        if n <= 0:
+            return 0
+        a, e = self.pos // self.block, (self.pos + n - 1) // self.block
+        miss = [i for i in range(a, e + 1) if i not in self.cache]
+        i = 0
+        while i < len(miss):                    # one request per run of missing blocks
+            j = i
+            while j + 1 < len(miss) and miss[j + 1] == miss[j] + 1:
+                j += 1
+            lo, hi = miss[i] * self.block, min(self.size, (miss[j] + 1) * self.block) - 1
+            d = self.fetch(lo, hi)
+            if len(d) != hi - lo + 1:
+                raise RuntimeError(f"range {lo}-{hi}: got {len(d)} bytes (no range support?)")
+            self.got += len(d); self.calls += 1
+            for k in range(miss[i], miss[j] + 1):
+                self.cache[k] = d[(k - miss[i]) * self.block:(k - miss[i] + 1) * self.block]
+            i = j + 1
+        buf = b"".join(self.cache[k] for k in range(a, e + 1))
+        off = self.pos - a * self.block
+        b[:n] = buf[off:off + n]; self.pos += n
+        return n
+
+
+def read_pvol_remote(name, size, grid, n_el=4):
+    """Like read_pvol, but reads only datasets 1..n_el (ascending elevations) from the data site by byte ranges."""
+    rf = RangeFile(lambda lo, hi: imsdata._curl(imsdata.RAW + name, timeout=120, rng=(lo, hi)), size)
+    out = {}
+    with h5py.File(io.BufferedReader(rf, 8192), "r") as f:
+        for i in range(1, n_el + 1):
+            ds = f[f"dataset{i}"]; w = ds["where"].attrs; el = float(w["elangle"])
+            q = next((ds[dk] for dk in sorted(ds) if dk.startswith("data")
+                      and ds[dk]["what"].attrs.get("quantity", b"") in (b"DBZH", "DBZH")), None)
+            if q is None:
+                continue
+            wh = q["what"].attrs; d = q["data"][:].astype(np.float32)
+            z = d * float(wh["gain"]) + float(wh["offset"])
+            bad = (d == float(wh["nodata"])) | (d == float(wh["undetect"]))
+            rate = np.where(bad, 0.0, (10 ** (z / 10) / 200) ** (1 / 1.6)).astype(np.float32)
+            rate[rate < 0.1] = 0
+            out[el] = grid.take(el, float(w["rstart"]), float(w["rscale"]), d.shape[0], d.shape[1], rate)
+    return dict(sorted(out.items())), rf.got, rf.calls
+
+
 def read_pvol(data, grid):
     """{elevation: rain rate mm/h on the grid} from the clutter-filtered reflectivity (DBZH), Marshall-Palmer."""
     out = {}
@@ -101,6 +158,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache", default="pvcache"); ap.add_argument("--comp", default="compcache")
     ap.add_argument("--out", default="hybrid"); ap.add_argument("--samples", type=int, default=220)
+    ap.add_argument("--comps", type=int, default=900)
     args = ap.parse_args()
     for d in (args.cache, args.comp, args.out):
         os.makedirs(d, exist_ok=True)
@@ -114,7 +172,10 @@ def main():
     P(f"PVOL files: {len(pv)}, {min(pv):%d/%m %H:%M} .. {max(pv):%d/%m %H:%M}; size median {np.median(size):.1f} MB; "
       f"up on the site after (min, name time = scan start): median {np.median(lag):.1f}, 10-90% {np.percentile(lag, 10):.1f}..{np.percentile(lag, 90):.1f}")
 
-    comps, _, _ = cc.comp_listing()
+    comps, _, chtml = cc.comp_listing()
+    csize = {}
+    for m in re.finditer(r"\s(\d+)\s+<A HREF=\"[^\"]*radar280comp_(\d{12})\.png", chtml):
+        csize[f"radar280comp_{m.group(2)}.png"] = int(m.group(1))
     def get_comp(t):
         p = os.path.join(args.comp, comps[t])
         if not (os.path.exists(p) and os.path.getsize(p) > 0):
@@ -125,18 +186,25 @@ def main():
     def comp_site(t):
         c = cc.decode_comp(get_comp(t))
         return np.roll(np.roll(np.where(cok, c[ri, ci], 0.0).astype(np.float32), SHIFT[0], 0), SHIFT[1], 1)
+    both_pv = [c for c in comps if (c - timedelta(minutes=10)) in pv and (c - timedelta(minutes=5)) in pv]
+    sz = np.array([csize.get(comps[c], 0) for c in both_pv])
+    keep = set(np.array(both_pv, dtype=object)[np.argsort(-sz)[:args.comps]]) if len(both_pv) else set()
+    P(f"composite sizes: median {np.median(sz) / 1e3:.0f} KB; downloading the {len(keep)} biggest "
+      f"(from {np.sort(sz)[-len(keep)] / 1e3 if len(keep) else 0:.0f} KB)")
     t1 = time.time()
-    with ThreadPoolExecutor(3) as ex:
-        list(ex.map(get_comp, sorted(comps)))
+    for c in sorted(keep):
+        try:
+            get_comp(c)
+        except Exception as e:
+            print("composite failed", comps[c], str(e)[-80:], flush=True)
     print(f"composites downloaded ({time.time() - t1:.0f}s)", flush=True)
     yy, xx = np.mgrid[0:N, 0:N]
     s_km = np.hypot(xx - (N - 1) / 2, yy - (N - 1) / 2) * PX / 1000
     inside = valid & (s_km <= 150)
     # rainy composites whose two scans have a volume file, at least 30 minutes apart
     cand = []
-    for c in sorted(comps):
-        if (c - timedelta(minutes=10)) in pv and (c - timedelta(minutes=5)) in pv:
-            cand.append(c)
+    for c in sorted(keep):
+        cand.append(c)
     rainy = []
     for c in cand:
         try:
@@ -148,35 +216,26 @@ def main():
     P(f"{len(cand)} composites with both volume files, {len(rainy)} rainy ones 30+ min apart")
     if len(rainy) > args.samples:
         rainy = [rainy[i] for i in np.linspace(0, len(rainy) - 1, args.samples).astype(int)]
-    need = sorted({pv[c - timedelta(minutes=m)][0] for c in rainy for m in (5, 10)})
-    t1 = time.time()
-    def get_pv(nm):
-        p = os.path.join(args.cache, nm)
-        if os.path.exists(p) and os.path.getsize(p) > 0:
-            return
-        for k in range(3):                       # big files, slow site: long timeout, a few tries, skip on failure
-            try:
-                open(p, "wb").write(imsdata._curl(imsdata.RAW + nm, timeout=300)); return
-            except Exception as e:
-                print("  retry", nm, str(e)[-80:], flush=True)
-    with ThreadPoolExecutor(2) as ex:            # gently: the live site reads the same data site every 5 minutes
-        for k, _ in enumerate(ex.map(get_pv, need)):
-            if k % 20 == 0:
-                print(f"  volume files {k}/{len(need)} ({time.time() - t1:.0f}s)", flush=True)
-    P(f"{len(need)} volume files downloaded ({time.time() - t1:.0f}s)")
-
     grid = Grid(); els = None
     h, w = N // dl.DS, N // dl.DS
     acc = {}
     def add(key, A):
         acc[key] = acc.get(key, 0) + A
-    t1 = time.time()
+    def remote(c, m):
+        name, size, _ = pv[c - timedelta(minutes=m)]
+        for k in range(3):
+            try:
+                return read_pvol_remote(name, size, grid, N_EL)
+            except Exception as e:
+                err = e; time.sleep(5)
+        raise err
+    t1 = time.time(); got = calls = 0
     for k, c in enumerate(rainy):
-        try:
-            a = read_pvol(open(os.path.join(args.cache, pv[c - timedelta(minutes=10)][0]), "rb").read(), grid)
-            b = read_pvol(open(os.path.join(args.cache, pv[c - timedelta(minutes=5)][0]), "rb").read(), grid)
+        try:                                     # one file at a time, small byte ranges: gentle on the data site
+            (a, g1, n1), (b, g2, n2) = remote(c, 10), remote(c, 5)
+            got += g1 + g2; calls += n1 + n2
         except Exception as e:
-            print("unreadable", c, e); continue
+            print("unreadable", c, str(e)[-120:], flush=True); continue
         if els is None:
             els = list(a)
         if list(a) != els or list(b) != els:
@@ -190,9 +249,9 @@ def main():
             add(("false", half, e_i), (~cw & (R >= RAW_RAIN)).astype(np.float32))
             add(("rsum", half, e_i), np.where(cw, R, 0))
         add(("n", half), 1)
-        if k % 20 == 0:
-            print(f"  {k}/{len(rainy)} ({time.time() - t1:.0f}s)", flush=True)
-    P(f"elevations: {els}")
+        if k % 10 == 0:
+            print(f"  {k}/{len(rainy)} ({time.time() - t1:.0f}s, {got / 1e6:.1f} MB in {calls} requests so far)", flush=True)
+    P(f"read {got / 1e6:.1f} MB in {calls} requests ({time.time() - t1:.0f}s); elevations: {els}")
 
     cs_km = dl.coarse(s_km.astype(np.float32)); cin = dl.coarse(inside.astype(np.float32)) > 0.99
     H = np.stack([beam_h(cs_km, el) for el in els])

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       samples:
-        description: "rainy composites to use (2 volume files each, ~7 MB per file)"
+        description: "rainy composites to use (2 volume files each, ~0.4 MB read per file)"
         default: "220"
 permissions:
   contents: read

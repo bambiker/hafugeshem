@@ -25,10 +25,12 @@ def configured():
     return bool(os.environ.get("IMS_USER") and os.environ.get("IMS_PASS"))
 
 
-def _curl(url, timeout=60):
+def _curl(url, timeout=60, rng=None):
+    """rng=(first, last) byte: only that part of the file (HTTP Range)."""
     cfg = 'user = "%s:%s"\n' % (os.environ["IMS_USER"], os.environ["IMS_PASS"])
+    extra = ["-r", "%d-%d" % rng] if rng else []
     r = subprocess.run(["curl", "-sS", "-f", "-L", "--ntlm", "-K", "-", "--max-time", str(timeout),
-                        "--retry", "2", "--retry-all-errors", url],
+                        "--retry", "2", "--retry-all-errors", *extra, url],
                        input=cfg.encode(), capture_output=True)
     if r.returncode:
         raise RuntimeError(f"curl {r.returncode} for {url.rsplit('/', 1)[-1]}: {r.stderr.decode()[-200:].strip()}")
