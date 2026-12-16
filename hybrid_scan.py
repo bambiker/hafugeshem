@@ -126,7 +126,7 @@ def main():
         c = cc.decode_comp(get_comp(t))
         return np.roll(np.roll(np.where(cok, c[ri, ci], 0.0).astype(np.float32), SHIFT[0], 0), SHIFT[1], 1)
     t1 = time.time()
-    with ThreadPoolExecutor(8) as ex:
+    with ThreadPoolExecutor(3) as ex:
         list(ex.map(get_comp, sorted(comps)))
     print(f"composites downloaded ({time.time() - t1:.0f}s)", flush=True)
     yy, xx = np.mgrid[0:N, 0:N]
@@ -150,7 +150,7 @@ def main():
         rainy = [rainy[i] for i in np.linspace(0, len(rainy) - 1, args.samples).astype(int)]
     need = sorted({pv[c - timedelta(minutes=m)][0] for c in rainy for m in (5, 10)})
     t1 = time.time()
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(2) as ex:            # gently: the live site reads the same data site every 5 minutes
         list(ex.map(lambda nm: imsdata.fetch(nm, args.cache), need))
     P(f"{len(need)} volume files downloaded ({time.time() - t1:.0f}s)")
 
@@ -227,6 +227,14 @@ def main():
         sp = both[m] / comp[m]
         P(f"  within 150 km, {name:<8}: radar saw {100 * both[m].sum() / comp[m].sum():.0f}% of the composite's rain; "
           f"places seeing under half {100 * (sp < 0.5).mean():.0f}%; false rain {100 * fal[m].sum() / comp[m].sum():.0f}%")
+    # the user's question: does a higher beam give amounts closer to the composite (more of the cloud)?
+    comp = sum(acc[("comp", hh)] for hh in (0, 1)); cs = sum(acc[("csum", hh)] for hh in (0, 1))
+    P("\nrain amount, radar / composite, where the composite saw rain, by elevation and distance from the radar:")
+    for lo, hi in ((5, 40), (40, 80), (80, 120), (120, 150)):
+        ring = cin & (cs_km >= lo) & (cs_km < hi) & (comp >= 10)
+        P(f"  {lo:>3}-{hi:<3} km: " + "  ".join(f"{el}° x{sum(acc[('rsum', hh, e)] for hh in (0, 1))[ring].sum() / max(cs[ring].sum(), 1e-6):.2f}"
+                                          f" ({100 * sum(acc[('both', hh, e)] for hh in (0, 1))[ring].sum() / max(comp[ring].sum(), 1):.0f}% seen)"
+                                          for e, el in enumerate(els)))
     final = pick((0, 1))
     P("  share of the area per elevation (all days): " + ", ".join(f"{el}°: {100 * (final[cin] == e).mean():.0f}%" for e, el in enumerate(els)))
     np.savez_compressed(os.path.join(args.out, "hybrid_elev.npz"), choice=final.astype(np.uint8), elevations=np.array(els), ds=dl.DS)
