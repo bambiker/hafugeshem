@@ -358,6 +358,9 @@ function setFrames() {
   setTimeout(() => {          // after the page has drawn; ~0.3 s of work
     FC_FRAMES = makeForecastFrames();
     sl.max = mapFrames().length - 1;
+    // the last scan is 10+ minutes old: open on our estimate of now (the scan moved forward), not on the old scan
+    const k = FC_FRAMES.findIndex(f => Math.abs(f.time - nowIsrael()) <= 2.5);
+    if (nowIsrael() - FRAMES[FRAMES.length - 1].time >= 10 && k >= 0 && frameIdx === FRAMES.length - 1) showFrame(FRAMES.length + k);
     document.getElementById("slider").value = frameIdx;
     timeline();
   }, 50);
@@ -377,9 +380,10 @@ function showFrame(i) {
   document.getElementById("slider").value = i;
   const info = document.getElementById("frameinfo");
   const ago = FRAMES[FRAMES.length - 1].time - f.time;
-  info.textContent = f.fc ? `🔮 תחזית · ${hhmm(f.time)} (+${f.fc} דק')` : ago ? `⏪ לפני ${ago} דק' · ${hhmm(f.time)}` : `📡 המכ"ם האחרון · ${hhmm(f.time)}`;
+  info.textContent = f.fc && Math.abs(f.time - nowIsrael()) <= 2.5 ? `🔮 עכשיו (הערכה) · ${hhmm(f.time)} · המכ"ם האחרון מ־${hhmm(FRAMES[FRAMES.length - 1].time)}` :
+    f.fc ? `🔮 תחזית · ${hhmm(f.time)} (+${f.fc} דק')` : ago ? `⏪ לפני ${ago} דק' · ${hhmm(f.time)}` : `📡 המכ"ם האחרון · ${hhmm(f.time)}`;
   info.className = f.fc ? "fc" : "";
-  if (was && !was.fc && f.fc) { info.textContent = `🔮 מכאן תחזית · ${hhmm(f.time)} (+${f.fc} דק')`; pulse(); }
+  if (was && !was.fc && f.fc && Math.abs(f.time - nowIsrael()) > 2.5) { info.textContent = `🔮 מכאן תחזית · ${hhmm(f.time)} (+${f.fc} דק')`; pulse(); }
 }
 
 function arrows() {
