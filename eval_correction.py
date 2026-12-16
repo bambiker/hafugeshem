@@ -9,6 +9,8 @@ Methods (factor applied to the raw mm/h, clipped to 1..10):
   global    one factor for the whole map: composite / raw summed where both saw rain in the last hour
   local15   a smooth map of that ratio (15 km), pulled towards the global factor where there was little rain
   local30   the same with 30 km
+  class     rainfix.py without the map: a factor per raw strength class
+  class_map rainfix.py as on the site: a factor per strength class times a smooth (~15 km) map
   fixed     one factor for the whole month (fitted on the same month: a reference, not a fair method)
 
 Each is checked against the composite of the same 10 minutes: typical error of the amount where both see rain,
@@ -26,6 +28,7 @@ import declutter
 import imsdata
 import backfill
 import compare_composite as cc
+import rainfix
 
 TEN = timedelta(minutes=10)
 SHIFT = (-4, 0)            # composite -> site grid (score_composite.py: ~2.4 km)
@@ -112,7 +115,8 @@ def main():
     print(f"{len(wet)} composites with rain; month-wide factor {fixed:.2f}", flush=True)
 
     # pass 2: correct each rainy raw window with what was known then, compare with its composite
-    METHODS = ["none", "global", "local15", "local30", "fixed"]
+    METHODS = ["none", "global", "local15", "local30", "class", "class_map", "fixed"]
+    pairs = {}
     st = {mth: defaultdict(float) for mth in METHODS}
     cls = {mth: np.zeros((len(CLASSES), 2)) for mth in METHODS}
     ring = {mth: defaultdict(lambda: np.zeros(2)) for mth in METHODS}
@@ -125,6 +129,13 @@ def main():
                 cache[p] = sums(p, True)
         for p in [p for p in cache if p < past_t[-1]]:
             del cache[p]
+        for p in past_t:
+            if p not in pairs and p in comps:
+                rw = raw_window(p)
+                pairs[p] = (rw, comp_site(p)) if rw is not None else None
+        for p in [p for p in pairs if p < past_t[-1]]:
+            del pairs[p]
+        pp = [pairs[p] for p in past_t if pairs.get(p)]
         pw = [cache[p] for p in past_t if cache.get(p)]
         if not pw:
             continue
@@ -139,10 +150,12 @@ def main():
             R = sum(x[0] for x in sm); C = sum(x[1] for x in sm)
             a = 0.02 * len(pw)                         # pull towards the global factor where little rain
             facs[key] = np.clip((C + a * g) / (R + a), 1, 10)
+        mod_c = rainfix.learn(pp, inside, local=False) if g else None
+        mod_m = rainfix.learn(pp, inside, local=True) if g else None
         n_eval += 1
         obs = (comp >= RAIN) & inside
         for mth in METHODS:
-            cor = r * facs[mth]
+            cor = rainfix.apply(mod_c, r) if mth == "class" else rainfix.apply(mod_m, r) if mth == "class_map" else r * facs[mth]
             fc = (cor >= RAIN) & inside
             both = fc & obs
             s = st[mth]
