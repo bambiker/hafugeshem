@@ -46,13 +46,14 @@ def _smooth(a):
     return out
 
 
-def learn(pairs, inside, local=True):
+def learn(pairs, inside, local=True, all_raw=True):
     """pairs: [(raw mm/h, composite mm/h on the site grid)]. Returns a model, or None when there is too
-    little rain to learn from."""
+    little rain to learn from. all_raw: learn from every pixel where the raw radar shows rain, also where the
+    composite is dry (the honest average); False: only where both see rain (overstates weak rain)."""
     Rb, Cb = np.zeros(len(BINS)), np.zeros(len(BINS))
     both = []
     for r, c in pairs:
-        m = (r >= BINS[0]) & (c >= COMP_RAIN) & inside
+        m = (r >= BINS[0]) & inside & ((c >= COMP_RAIN) | all_raw)
         if m.any():
             k = _bin(r[m])
             Rb += np.bincount(k, r[m], len(BINS)); Cb += np.bincount(k, c[m], len(BINS))

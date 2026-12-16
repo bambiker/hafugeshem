@@ -11,6 +11,7 @@ Methods (factor applied to the raw mm/h, clipped to 1..10):
   local30   the same with 30 km
   class     rainfix.py without the map: a factor per raw strength class
   class_map rainfix.py as on the site: a factor per strength class times a smooth (~15 km) map
+  class_both, map_both   the same, learned only where both radars see rain (overstates weak rain)
   fixed     one factor for the whole month (fitted on the same month: a reference, not a fair method)
 
 Each is checked against the composite of the same 10 minutes: typical error of the amount where both see rain,
@@ -115,7 +116,7 @@ def main():
     print(f"{len(wet)} composites with rain; month-wide factor {fixed:.2f}", flush=True)
 
     # pass 2: correct each rainy raw window with what was known then, compare with its composite
-    METHODS = ["none", "global", "local15", "local30", "class", "class_map", "fixed"]
+    METHODS = ["none", "global", "local15", "local30", "class", "class_map", "class_both", "map_both", "fixed"]
     pairs = {}
     st = {mth: defaultdict(float) for mth in METHODS}
     cls = {mth: np.zeros((len(CLASSES), 2)) for mth in METHODS}
@@ -152,10 +153,13 @@ def main():
             facs[key] = np.clip((C + a * g) / (R + a), 1, 10)
         mod_c = rainfix.learn(pp, inside, local=False) if g else None
         mod_m = rainfix.learn(pp, inside, local=True) if g else None
+        mod_cb = rainfix.learn(pp, inside, local=False, all_raw=False) if g else None
+        mod_mb = rainfix.learn(pp, inside, local=True, all_raw=False) if g else None
         n_eval += 1
         obs = (comp >= RAIN) & inside
         for mth in METHODS:
-            cor = rainfix.apply(mod_c, r) if mth == "class" else rainfix.apply(mod_m, r) if mth == "class_map" else r * facs[mth]
+            mod = {"class": mod_c, "class_map": mod_m, "class_both": mod_cb, "map_both": mod_mb}.get(mth, 0)
+            cor = rainfix.apply(mod, r) if mod != 0 else r * facs[mth]
             fc = (cor >= RAIN) & inside
             both = fc & obs
             s = st[mth]
