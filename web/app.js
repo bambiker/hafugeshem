@@ -117,7 +117,7 @@ function forecast(lat, lon) {
       // up to 10 minutes the moved radar itself wins (whole month: 61% vs 56% at 5 min), from 15 on the area method
       const rain = m <= SHORT_LEAD ? r >= META.rain_mm : p >= NB_T(m);
       const shown = isNaN(r) ? NaN : rain ? Math.max(r, wm) : Math.min(r, META.rain_mm * 0.8);
-      out.push({ t: last.time + m, r: m === 0 ? r : shown, p, rain });
+      out.push({ t: last.time + m, r: m === 0 ? r : shown, p, rain, onPin: r >= META.rain_mm });
     }
     const [vx, vy] = motionAt(x, y);   // backward trajectory, one minute per step
     x -= vx; y -= vy;
@@ -184,8 +184,16 @@ function verdict(fc, now) {
   const next = future.find(p => wet(p));
   const nst = next ? strength(spellPeak(future, future.indexOf(next))) : null;
   const coming = nst ? nst.word : "גשם";
+  // the area method can expect rain while the moved radar (the map) passes just by: then say "in the area"
+  let near = false;
+  if (next) { near = true; const i0 = future.indexOf(next);
+    for (let j = i0; j < future.length && future[j].rain && future[j].t - next.t <= 20; j++) if (future[j].onPin) near = false; }
   if (!next) return { state: "dry", label: "☀️ יבש עכשיו", big: "שקט באופק", detail: "לא רואים גשם בשעה וחצי הקרובות. אפשר לצאת בראש שקט 😎",
                       sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
+  if (near) return { state: "dry", label: "🌤️ יבש עכשיו · ייתכן גשם באזור", big: minsText(inMin(next)),
+           detail: `בערך ב־${hhmm(next.t)} יהיה גשם בסביבה, לא בטוח שבדיוק אצלכם. ` + (inMin(next) >= 15
+             ? `יש לכם לפחות ${inMin(next)} דק' יבשות 🏃` : "ליציאה קצרה – עדיף למהר ☂️"),
+           sentence: `יבש עכשיו. ייתכן גשם באזור בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})` };
   return { state: "dry", label: `🌤️ יבש עכשיו · ${coming} בדרך`, big: minsText(inMin(next)),
            detail: `בערך ב־${hhmm(next.t)}. ` + (inMin(next) >= 15
              ? `יש לכם כ־${inMin(next)} דק' יבשות – אם צריך לצאת, עכשיו זה הזמן 🏃`
