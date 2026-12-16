@@ -8,6 +8,9 @@ What it learns, from pixels where both saw rain:
   - a factor per raw strength (weak rain at a cloud's edge is off by more than its core), and
   - a smooth map (~15 km) of what is still left, per area of the country.
 Both are pulled towards the overall factor where there was little rain to learn from, and clipped.
+Guards against huge amounts: nothing is corrected when the last hour had too little rain to learn from;
+the factor stays between 1 and HI; and a corrected pixel is never stronger than the strongest rain the
+composite itself showed in that hour (its 99.5th percentile), unless the raw radar already shows more.
 Only rain amounts change: a pixel the raw radar shows dry stays dry, so the forecast's rain/no-rain decisions
 and the accuracy stats do not move.
 """
@@ -20,7 +23,8 @@ COMP_RAIN = 0.3            # mm/h: the composite's lowest class (0.05 mm / 10 mi
 MIN_SUM = 50.0             # raw mm/h summed over pixels: less than this and nothing is corrected
 SHRINK_BIN = 20.0          # pull each class towards the overall factor (in raw mm/h summed)
 SHRINK_MAP = 0.12          # the same for the map (smoothed raw mm/h per pixel, per pair)
-LO, HI = 1.0, 10.0         # the factor's range
+LO, HI = 1.0, 8.0          # the factor's range
+CAP_Q, CAP_MIN = 99.5, 4.0 # corrected mm/h <= this percentile of the composite's recent rain (at least CAP_MIN)
 MAP_LO, MAP_HI = 1 / 3, 3.0
 SMOOTH_KM, PX_KM, DOWN = 15.0, 0.595, 4
 SHIFT = (-4, 0)            # composite -> site grid (~2.4 km, measured)
@@ -51,8 +55,11 @@ def learn(pairs, inside, local=True, all_raw=True):
     little rain to learn from. all_raw: learn from every pixel where the raw radar shows rain, also where the
     composite is dry (the honest average); False: only where both see rain (overstates weak rain)."""
     Rb, Cb = np.zeros(len(BINS)), np.zeros(len(BINS))
-    both = []
+    both, cvals = [], []
     for r, c in pairs:
+        cw = c[(c >= COMP_RAIN) & inside]
+        if cw.size:
+            cvals.append(cw)
         m = (r >= BINS[0]) & inside & ((c >= COMP_RAIN) | all_raw)
         if m.any():
             k = _bin(r[m])
@@ -62,7 +69,8 @@ def learn(pairs, inside, local=True, all_raw=True):
         return None
     g = float(np.clip(Cb.sum() / Rb.sum(), LO, HI))
     f = np.clip((Cb + SHRINK_BIN * g) / (Rb + SHRINK_BIN), LO, HI)
-    model = {"g": g, "f": f, "map": None, "n": float(Rb.sum())}
+    cap = max(CAP_MIN, float(np.percentile(np.concatenate(cvals), CAP_Q))) if cvals else CAP_MIN
+    model = {"g": g, "f": f, "map": None, "n": float(Rb.sum()), "cap": cap}
     if local:
         R = np.zeros(inside.shape, np.float32); C = np.zeros(inside.shape, np.float32)
         for r, c, m in both:
@@ -79,7 +87,8 @@ def apply(model, r, wet=0.0):
     fac = model["f"][_bin(r)]
     if model["map"] is not None:
         fac = fac * model["map"]
-    out = np.where(r >= max(wet, BINS[0]), r * np.clip(fac, LO, HI), r)
+    cor = np.maximum(np.minimum(r * np.clip(fac, LO, HI), model.get("cap", np.inf)), r)
+    out = np.where(r >= max(wet, BINS[0]), cor, r)
     return out.astype(np.float32)
 
 
@@ -122,8 +131,8 @@ def for_site(frames, now_il, log=print):
     if model is None:
         log(f"rain amounts: too little rain in {len(use)} composites; not corrected")
         return None, info
-    info.update({"factor": round(model["g"], 2), "by_strength": {f"{lo:g}": round(float(f), 2)
+    info.update({"factor": round(model["g"], 2), "cap_mm_h": round(model["cap"], 1), "by_strength": {f"{lo:g}": round(float(f), 2)
                  for lo, f in zip(BINS, model["f"])}})
     log(f"rain amounts: x{model['g']:.2f} overall from {len(use)} composites up to {use[-1]:%H:%M}; "
-        f"by strength {np.round(model['f'], 1).tolist()}")
+        f"by strength {np.round(model['f'], 1).tolist()}; cap {model['cap']:.0f} mm/h")
     return model, info
