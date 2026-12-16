@@ -42,13 +42,22 @@ def scan_time(name):
     return t.astimezone(IL).replace(tzinfo=None)
 
 
-def listing():
-    """{local time: file name} of every PPI file on the site (about a month)."""
-    html = _curl(RAW, timeout=90).decode("utf-8", "replace")
-    out = {}
-    for name in set(re.findall(r"iltlv\.\d{14}\.PPI\.\d+\.h5", html)):
-        out[scan_time(name)] = name
-    return out
+def listing(tries=3):
+    """{local time: file name} of every PPI file on the site (about a month). An empty or failed listing is
+    tried again (once it came back empty while the site was busy, and the build fell back to the slower source)."""
+    import time
+    for k in range(tries):
+        try:
+            html = _curl(RAW, timeout=90).decode("utf-8", "replace")
+            out = {scan_time(name): name for name in set(re.findall(r"iltlv\.\d{14}\.PPI\.\d+\.h5", html))}
+            if out or k == tries - 1:
+                return out
+            print(f"data site listing empty, trying again ({k + 1}/{tries})", flush=True)
+        except Exception as e:
+            if k == tries - 1:
+                raise
+            print(f"data site listing failed ({e}), trying again ({k + 1}/{tries})", flush=True)
+        time.sleep(10)
 
 
 def decode(h5bytes):
