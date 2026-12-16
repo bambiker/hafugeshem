@@ -159,13 +159,14 @@ def for_site(frames, now_il, log=print):
     yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
     rx, ry = cc.n.to_px(cc.LAT0, cc.LON0, shape[1], shape[0])
     inside = valid & (np.hypot(xx + 0.5 - rx, yy + 0.5 - ry) * PX_KM <= 150)
-    model = learn(pairs, inside)
+    model = learn_qm(pairs, inside)   # quantile mapping + area map: best for drizzle vs heavy (eval_correction, Dec 2026)
     info = {"composites": [c.strftime("%Y-%m-%dT%H:%M:00") for c in use]}
     if model is None:
         log(f"rain amounts: too little rain in {len(use)} composites; not corrected")
         return None, info
-    info.update({"factor": round(model["g"], 2), "cap_mm_h": round(model["cap"], 1), "by_strength": {f"{lo:g}": round(float(f), 2)
-                 for lo, f in zip(BINS, model["f"])}})
+    lv, fq = model["qm"]
+    by = {f"{lo:g}": round(float(np.interp(np.log(lo), np.log(lv), fq)), 2) for lo in BINS}
+    info.update({"method": "quantile", "factor": round(model["g"], 2), "cap_mm_h": round(model["cap"], 1), "by_strength": by})
     log(f"rain amounts: x{model['g']:.2f} overall from {len(use)} composites up to {use[-1]:%H:%M}; "
-        f"by strength {np.round(model['f'], 1).tolist()}; cap {model['cap']:.0f} mm/h")
+        f"by strength {list(by.values())}; cap {model['cap']:.0f} mm/h")
     return model, info
