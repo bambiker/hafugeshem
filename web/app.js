@@ -358,9 +358,10 @@ function setFrames() {
   setTimeout(() => {          // after the page has drawn; ~0.3 s of work
     FC_FRAMES = makeForecastFrames();
     sl.max = mapFrames().length - 1;
-    // the last scan is 10+ minutes old: open on our estimate of now (the scan moved forward), not on the old scan
+    // open on the frame closest to now: when the last scan is 5+ minutes old that is our estimate of now (the scan
+    // moved forward 5, 10, 15... minutes), which beats the old scan at every lead (verification)
     const k = FC_FRAMES.findIndex(f => Math.abs(f.time - nowIsrael()) <= 2.5);
-    if (nowIsrael() - FRAMES[FRAMES.length - 1].time >= 10 && k >= 0 && frameIdx === FRAMES.length - 1) showFrame(FRAMES.length + k);
+    if (k >= 0 && frameIdx === FRAMES.length - 1) showFrame(FRAMES.length + k);
     document.getElementById("slider").value = frameIdx;
     timeline();
   }, 50);
