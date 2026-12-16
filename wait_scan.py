@@ -1,10 +1,10 @@
 """Wait (a little) for a radar scan newer than the one the live site shows, so a build publishes it at once.
 
-Builds start every 5 minutes, and a scan reaches the IMS data site 2-3 minutes after it is taken. Without
-waiting, a scan that lands just after a build starts sits there until the next build, up to ~7 minutes.
-Here a build that is ready checks the data site every 30 seconds, for at most MAX_WAIT, and goes on as soon
-as a newer scan is up. It does not wait when the radar is off (no scan in the last 20 minutes) or when it
-cannot tell what the site shows. It never fails the build: any error just ends the wait.
+Builds start every 5 minutes. A scan named HH:M0 reaches the IMS data site about 5.5-6.5 minutes later
+(measured Dec 2026), so without waiting it can sit there until the next build. Here a build that is ready
+checks the data site every 30 seconds, for at most MAX_WAIT, and goes on as soon as a newer scan is up.
+It waits only when the next scan is due within that time, not when the radar is off (no scan in the last
+20 minutes) or when it cannot tell what the site shows. It never fails the build: any error ends the wait.
 """
 import json, os, sys, time, urllib.request
 from datetime import datetime, timedelta
@@ -13,6 +13,7 @@ import imsdata
 SITE = "https://bambiker.github.io/hafugeshem/data/nowcast.json"
 MAX_WAIT = int(os.environ.get("MAX_WAIT", 150))   # seconds; keeps a whole run under the 5-minute trigger
 STEP = 30
+EARLIEST = timedelta(minutes=5)   # a scan is never up sooner than this after the time in its name
 
 
 def live_last():
@@ -25,6 +26,10 @@ def main():
     if not imsdata.configured():
         return print("no data-site login; not waiting")
     shown = live_last()
+    due = shown + timedelta(minutes=5) + EARLIEST
+    now = datetime.now(imsdata.IL).replace(tzinfo=None)
+    if now + timedelta(seconds=MAX_WAIT) < due:
+        return print(f"next scan not due before {due:%H:%M:%S}; not waiting")
     start = time.time()
     while True:
         newest = max(imsdata.listing())

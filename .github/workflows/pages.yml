@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"   # off the round minutes, when GitHub is less busy; runs can still be late
+    - cron: "1,6,11,16,21,26,31,36,41,46,51,56 * * * *"   # a fallback (cron-job.org starts the runs); just before a scan reaches the data site
   workflow_dispatch:
 
 permissions:

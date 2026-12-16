@@ -3,7 +3,7 @@
 Each PPI file is the 0.3° base scan as rain rate (mm/h, Marshall-Palmer), on the same 940x940 grid as the
 radar image on ims.gov.il (azimuthal equidistant around Bet Dagan, 595 m pixels), so it drops into the same
 pipeline. File names carry UTC; everything else here works in Israel local time, like the rest of the code.
-The files are up about 2-3 minutes after the scan, ~10 minutes before the image on ims.gov.il.
+The files are up about 5.5-6.5 minutes after the time in their name (measured Dec 2026), sooner than the image on ims.gov.il.
 
 The site uses Windows (NTLM) login, so downloads go through curl --ntlm. The user name and password come from
 the IMS_USER / IMS_PASS environment variables (GitHub secrets) and are passed to curl on stdin, never on the
