@@ -1,0 +1,16 @@
+name: One-off - raw scan upload delay
+on: workflow_dispatch
+jobs:
+  lag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy
+      - run: python raw_lag.py
+        env:
+          IMS_USER: ${{ secrets.IMS_USER }}
+          IMS_PASS: ${{ secrets.IMS_PASS }}
