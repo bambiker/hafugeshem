@@ -1,7 +1,8 @@
 """Wait (a little) for a radar scan newer than the one the live site shows, so a build publishes it at once.
 
-Builds start every 5 minutes. A scan named HH:M0 reaches the IMS data site about 5.5-6.5 minutes later
-(measured Dec 2026), so without waiting it can sit there until the next build. Here a build that is ready
+Builds start every 5 minutes (cron-job.org, at minutes 0, 5, 10...). A scan named HH:M0 reaches the IMS data
+site 1-6 minutes later (median ~2.5; raw_lag.py, Dec 2026), so without waiting it can sit there until the next
+build. Here a build that is ready
 checks the data site every 30 seconds, for at most MAX_WAIT, and goes on as soon as a newer scan is up.
 It waits only when the next scan is due within that time, not when the radar is off (no scan in the last
 20 minutes) or when it cannot tell what the site shows. It never fails the build: any error ends the wait.
@@ -11,9 +12,9 @@ from datetime import datetime, timedelta
 import imsdata
 
 SITE = "https://bambiker.github.io/hafugeshem/data/nowcast.json"
-MAX_WAIT = int(os.environ.get("MAX_WAIT", 150))   # seconds; keeps a whole run under the 5-minute trigger
+MAX_WAIT = int(os.environ.get("MAX_WAIT", 180))   # seconds; a whole run then takes about 5 minutes
 STEP = 30
-EARLIEST = timedelta(minutes=5)   # a scan is never up sooner than this after the time in its name
+EARLIEST = timedelta(minutes=1)   # a scan is hardly ever up sooner than this after the time in its name
 
 
 def live_last():
