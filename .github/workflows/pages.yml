@@ -51,6 +51,13 @@ jobs:
           path: radar_cache
           key: radar-${{ github.run_id }}
           restore-keys: radar-
+      - name: Wait for a newer radar scan (scheduled runs only)
+        if: github.event_name != 'push'
+        timeout-minutes: 4
+        run: python wait_scan.py
+        env:
+          IMS_USER: ${{ secrets.IMS_USER }}
+          IMS_PASS: ${{ secrets.IMS_PASS }}
       - run: python build.py _site statsdir
         env:
           RADAR_CACHE: radar_cache
