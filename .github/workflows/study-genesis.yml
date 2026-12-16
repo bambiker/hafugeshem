@@ -1,0 +1,27 @@
+# One-off study: where and when rain forms, strengthens or dies out (study_genesis.py), over the month in the archive.
+name: Study rain forming and dying
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt scipy matplotlib
+      - name: Get the archive and stats branches
+        run: |
+          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git clone --quiet --depth 1 --branch archive "$url" archivedir
+          git clone --quiet --depth 1 --branch stats "$url" statsdir
+      - run: python -u study_genesis.py --archive-in archivedir --stats statsdir --out study --wind wind.pkl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: study
+          path: study
