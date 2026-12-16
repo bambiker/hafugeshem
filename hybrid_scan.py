@@ -150,8 +150,19 @@ def main():
         rainy = [rainy[i] for i in np.linspace(0, len(rainy) - 1, args.samples).astype(int)]
     need = sorted({pv[c - timedelta(minutes=m)][0] for c in rainy for m in (5, 10)})
     t1 = time.time()
+    def get_pv(nm):
+        p = os.path.join(args.cache, nm)
+        if os.path.exists(p) and os.path.getsize(p) > 0:
+            return
+        for k in range(3):                       # big files, slow site: long timeout, a few tries, skip on failure
+            try:
+                open(p, "wb").write(imsdata._curl(imsdata.RAW + nm, timeout=300)); return
+            except Exception as e:
+                print("  retry", nm, str(e)[-80:], flush=True)
     with ThreadPoolExecutor(2) as ex:            # gently: the live site reads the same data site every 5 minutes
-        list(ex.map(lambda nm: imsdata.fetch(nm, args.cache), need))
+        for k, _ in enumerate(ex.map(get_pv, need)):
+            if k % 20 == 0:
+                print(f"  volume files {k}/{len(need)} ({time.time() - t1:.0f}s)", flush=True)
     P(f"{len(need)} volume files downloaded ({time.time() - t1:.0f}s)")
 
     grid = Grid(); els = None
@@ -162,8 +173,8 @@ def main():
     t1 = time.time()
     for k, c in enumerate(rainy):
         try:
-            a = read_pvol(imsdata.fetch(pv[c - timedelta(minutes=10)][0], args.cache), grid)
-            b = read_pvol(imsdata.fetch(pv[c - timedelta(minutes=5)][0], args.cache), grid)
+            a = read_pvol(open(os.path.join(args.cache, pv[c - timedelta(minutes=10)][0]), "rb").read(), grid)
+            b = read_pvol(open(os.path.join(args.cache, pv[c - timedelta(minutes=5)][0]), "rb").read(), grid)
         except Exception as e:
             print("unreadable", c, e); continue
         if els is None:
