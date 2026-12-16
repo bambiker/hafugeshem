@@ -11,6 +11,7 @@ Methods (factor applied to the raw mm/h, clipped to 1..10):
   local30   the same with 30 km
   class     rainfix.py without the map: a factor per raw strength class
   class_map rainfix.py as on the site: a factor per strength class times a smooth (~15 km) map
+  qm, qm_map  quantile mapping (rainfix.learn_qm): keeps the composite's spread of strengths
   class_both, map_both   the same, learned only where both radars see rain (overstates weak rain)
   fixed     one factor for the whole month (fitted on the same month: a reference, not a fair method)
 
@@ -116,7 +117,7 @@ def main():
     print(f"{len(wet)} composites with rain; month-wide factor {fixed:.2f}", flush=True)
 
     # pass 2: correct each rainy raw window with what was known then, compare with its composite
-    METHODS = ["none", "global", "local15", "local30", "class", "class_map", "class_both", "map_both", "fixed"]
+    METHODS = ["none", "global", "local15", "local30", "class", "class_map", "class_both", "map_both", "qm", "qm_map", "fixed"]
     pairs = {}
     st = {mth: defaultdict(float) for mth in METHODS}
     cls = {mth: np.zeros((len(CLASSES), 2)) for mth in METHODS}
@@ -155,10 +156,12 @@ def main():
         mod_m = rainfix.learn(pp, inside, local=True) if g else None
         mod_cb = rainfix.learn(pp, inside, local=False, all_raw=False) if g else None
         mod_mb = rainfix.learn(pp, inside, local=True, all_raw=False) if g else None
+        mod_q = rainfix.learn_qm(pp, inside, local=False) if g else None
+        mod_qm = rainfix.learn_qm(pp, inside, local=True) if g else None
         n_eval += 1
         obs = (comp >= RAIN) & inside
         for mth in METHODS:
-            mod = {"class": mod_c, "class_map": mod_m, "class_both": mod_cb, "map_both": mod_mb}.get(mth, 0)
+            mod = {"class": mod_c, "class_map": mod_m, "class_both": mod_cb, "map_both": mod_mb, "qm": mod_q, "qm_map": mod_qm}.get(mth, 0)
             cor = rainfix.apply(mod, r) if mod != 0 else r * facs[mth]
             fc = (cor >= RAIN) & inside
             both = fc & obs

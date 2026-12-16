@@ -80,11 +80,44 @@ def learn(pairs, inside, local=True, all_raw=True):
     return model
 
 
+def learn_qm(pairs, inside, local=True):
+    """Quantile mapping: the k-th strongest raw pixel of the last hour gets the k-th strongest composite value,
+    so the corrected amounts have the composite's spread (strong stays strong, drizzle stays drizzle) instead
+    of being pulled to the middle. Same guards as learn(); the map then corrects what is left by area."""
+    rv, cv = [], []
+    for r, c in pairs:
+        rv.append(r[(r >= BINS[0]) & inside]); cv.append(c[(c >= COMP_RAIN) & inside])
+    rv, cv = np.sort(np.concatenate(rv))[::-1], np.sort(np.concatenate(cv))[::-1]
+    if rv.sum() < MIN_SUM or cv.size == 0:
+        return None
+    g = float(np.clip(cv.sum() / rv.sum(), LO, HI))
+    # a table: raw mm/h -> factor, at 60 raw levels (log spaced)
+    lv = np.geomspace(BINS[0], max(rv[0], BINS[0] * 2), 60)
+    k = np.searchsorted(-rv, -lv, side="right")          # how many raw pixels are at least lv
+    k = np.clip(k - 1, 0, None)
+    comp_at = cv[np.minimum(k, cv.size - 1)]
+    fac = np.clip(comp_at / lv, LO, HI)
+    cap = max(CAP_MIN, float(np.percentile(cv, CAP_Q)))
+    model = {"g": g, "qm": (lv, fac), "f": None, "map": None, "n": float(rv.sum()), "cap": cap}
+    if local:
+        R = np.zeros(inside.shape, np.float32); C = np.zeros(inside.shape, np.float32)
+        for r, c in pairs:
+            m = (r >= BINS[0]) & inside
+            R[m] += r[m] * np.interp(np.log(r[m]), np.log(lv), fac); C[(c >= COMP_RAIN) & inside] += c[(c >= COMP_RAIN) & inside]
+        a = SHRINK_MAP * len(pairs)
+        model["map"] = np.clip((_smooth(C) + a) / (_smooth(R) + a), MAP_LO, MAP_HI).astype(np.float32)
+    return model
+
+
 def apply(model, r, wet=0.0):
     """Corrected mm/h. Pixels below `wet` (dry on the site) are left as they are."""
     if model is None:
         return r
-    fac = model["f"][_bin(r)]
+    if model.get("qm") is not None:
+        lv, fq = model["qm"]
+        fac = np.interp(np.log(np.maximum(r, BINS[0])), np.log(lv), fq)
+    else:
+        fac = model["f"][_bin(r)]
     if model["map"] is not None:
         fac = fac * model["map"]
     cor = np.maximum(np.minimum(r * np.clip(fac, LO, HI), model.get("cap", np.inf)), r)
