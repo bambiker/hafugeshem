@@ -140,6 +140,23 @@ function kmh(lat, lon) {
 }
 
 // returns { state: "rain" | "dry" | "none", label, big, detail, sentence (for sharing) }
+// how hard it rains, from the (composite-corrected) mm/h; null when the amount is unknown or tiny
+function strength(mm) {
+  if (!(mm >= 0.2)) return null;
+  if (mm < 1) return { word: "טפטוף", rains: "מטפטף", emoji: "🌦️" };
+  if (mm < 3) return { word: "גשם קל", rains: "יורד גשם קל", emoji: "🌧️" };
+  if (mm < 8) return { word: "גשם בינוני", rains: "יורד גשם בינוני", emoji: "🌧️" };
+  if (mm < 25) return { word: "גשם חזק", rains: "יורד גשם חזק", emoji: "⛈️" };
+  return { word: "מבול", rains: "יורד מבול", emoji: "⛈️" };
+}
+// the strongest rain in the wet spell that starts at future[i] (first 20 minutes of it)
+function spellPeak(future, i) {
+  let peak = NaN;
+  for (let j = i; j < future.length && future[j].rain && future[j].t - future[i].t <= 20; j++)
+    if (!isNaN(future[j].r)) peak = isNaN(peak) ? future[j].r : Math.max(peak, future[j].r);
+  return peak;
+}
+
 function verdict(fc, now) {
   const wet = p => p.rain;
   const future = fc.filter(p => p.t >= now - 2);
@@ -150,25 +167,30 @@ function verdict(fc, now) {
   const inMin = p => Math.max(0, Math.round(p.t - now));
   const minsText = m => m <= 1 ? "ממש עוד רגע" : `בעוד ${m} דק'`;
   if (wet(future[0])) {
+    const st = strength(spellPeak(future, 0));
+    const nowLabel = st ? `${st.emoji} ${st.rains} עכשיו` : "☔ יורד עכשיו";
+    const nowSent = st ? st.rains : "יורד גשם";
     const stop = future.find(p => !wet(p));
-    if (!stop) return { state: "rain", label: "☔ יורד עכשיו", big: "אין הפוגה באופק", detail: "נראה שהגשם נשאר איתנו לפחות שעה וחצי. מטרייה, מגפיים ותה חם ☕",
-                        sentence: "יורד גשם, ולא צפויה הפסקה בשעה וחצי הקרובות" };
+    if (!stop) return { state: "rain", label: nowLabel, big: "אין הפוגה באופק", detail: "נראה שהגשם נשאר איתנו לפחות שעה וחצי. מטרייה, מגפיים ותה חם ☕",
+                        sentence: `${nowSent}, ולא צפויה הפסקה בשעה וחצי הקרובות` };
     const back = future.find(p => p.t > stop.t && wet(p));
     const last = future[future.length - 1];
     const detail = `בערך ב־${hhmm(stop.t)}. ` + (back
       ? `אחר כך יש חלון יבש של כ־${back.t - stop.t} דק' (עד ${hhmm(back.t)}) – זה הזמן לצאת 🏃`
       : `ואז יבש לפחות עד ${hhmm(last.t)} 🎉`);
-    return { state: "rain", label: "☔ יורד עכשיו · ההפוגה מתקרבת", big: minsText(inMin(stop)), detail,
-             sentence: `יורד גשם. צפוי להיפסק בעוד כ־${inMin(stop)} דקות (${hhmm(stop.t)})` + (back ? `, וחוזר בערך ב־${hhmm(back.t)}` : "") };
+    return { state: "rain", label: `${nowLabel} · ההפוגה מתקרבת`, big: minsText(inMin(stop)), detail,
+             sentence: `${nowSent}. צפוי להיפסק בעוד כ־${inMin(stop)} דקות (${hhmm(stop.t)})` + (back ? `, וחוזר בערך ב־${hhmm(back.t)}` : "") };
   }
   const next = future.find(p => wet(p));
+  const nst = next ? strength(spellPeak(future, future.indexOf(next))) : null;
+  const coming = nst ? nst.word : "גשם";
   if (!next) return { state: "dry", label: "☀️ יבש עכשיו", big: "שקט באופק", detail: "לא רואים גשם בשעה וחצי הקרובות. אפשר לצאת בראש שקט 😎",
                       sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
-  return { state: "dry", label: "🌤️ יבש עכשיו · גשם בדרך", big: minsText(inMin(next)),
+  return { state: "dry", label: `🌤️ יבש עכשיו · ${coming} בדרך`, big: minsText(inMin(next)),
            detail: `בערך ב־${hhmm(next.t)}. ` + (inMin(next) >= 15
              ? `יש לכם כ־${inMin(next)} דק' יבשות – אם צריך לצאת, עכשיו זה הזמן 🏃`
              : `נשארו רק כ־${inMin(next)} דק': ליציאה קצרה – רוצו! אחרת עדיף לחכות להפוגה ☕`),
-           sentence: `יבש עכשיו. גשם צפוי בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})` };
+           sentence: `יבש עכשיו. ${coming} צפוי בעוד כ־${inMin(next)} דקות (${hhmm(next.t)})` };
 }
 
 function draw(obs, fc, now) {
