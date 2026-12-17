@@ -44,6 +44,9 @@ def scan_time(name):
     return t.astimezone(IL).replace(tzinfo=None)
 
 
+LAST_HTML = None
+
+
 def listing(tries=3):
     """{local time: file name} of every PPI file on the site (about a month). An empty or failed listing is
     tried again (once it came back empty while the site was busy, and the build fell back to the slower source)."""
@@ -51,6 +54,8 @@ def listing(tries=3):
     for k in range(tries):
         try:
             html = _curl(RAW, timeout=90).decode("utf-8", "replace")
+            global LAST_HTML
+            LAST_HTML = html                    # the volume files (PVOL) are in the same listing
             out = {scan_time(name): name for name in set(re.findall(r"iltlv\.\d{14}\.PPI\.\d+\.h5", html))}
             if out or k == tries - 1:
                 return out

@@ -20,6 +20,7 @@ import growth
 import dl
 import imsdata
 import rainfix
+import hybrid
 
 IL = ZoneInfo("Asia/Jerusalem")
 STATS_EVERY = timedelta(minutes=15)
@@ -160,7 +161,7 @@ def cached_get(file_name):
 def prune_cache(keep):
     if CACHE_DIR and os.path.isdir(CACHE_DIR):
         for f in os.listdir(CACHE_DIR):
-            if f not in keep:
+            if f not in keep and os.path.isfile(os.path.join(CACHE_DIR, f)):
                 os.remove(os.path.join(CACHE_DIR, f))
 
 
@@ -180,6 +181,13 @@ if radar_active:
         flag_on, sources = web_frames(); source = meta["radar_source"] = "ims.gov.il"
         allf = [(t, load()) for t, key, load in sources]
     mm_levels = sorted(n.CB_MM)                       # 0.1 .. 200
+
+    # places where the base scan is blocked (Jerusalem, Judea and Samaria...): rain from a higher elevation
+    if source == "data site" and CACHE_DIR and imsdata.LAST_HTML:
+        try:
+            allf, meta["hybrid"] = hybrid.Hybrid(os.path.join(CACHE_DIR, "pvol")).merge(allf, imsdata.LAST_HTML, now_il)
+        except Exception as e:
+            print("hybrid: not used:", e)
 
     def levels(f):
         lv = np.zeros(f.shape, np.uint8)

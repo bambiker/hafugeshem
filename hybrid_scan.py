@@ -32,8 +32,10 @@ TOWNS = {"Jerusalem": (31.778, 35.215), "Tel Aviv": (32.08, 34.78), "Haifa": (32
          "Bet Shemesh": (31.75, 34.99), "Hebron": (31.53, 35.10), "Afula": (32.61, 35.29), "Gaza coast": (31.50, 34.45)}
 
 
-def pvol_listing():
-    page = urllib.parse.unquote(_h.unescape(imsdata._curl(imsdata.RAW, timeout=120).decode("utf-8", "replace")))
+def pvol_listing(page=None):
+    """{5-minute slot, Israel time: (file name, bytes, minutes from scan start to upload)}. page: the listing HTML
+    when it was already downloaded."""
+    page = urllib.parse.unquote(_h.unescape(page or imsdata._curl(imsdata.RAW, timeout=120).decode("utf-8", "replace")))
     rows = {}
     for m in re.finditer(r"(\d{1,2}/\d{1,2}/\d{4})\s+(\d{1,2}:\d{2})\s*(AM|PM)?\s+(\d+)\s+<A HREF=\"[^\"]*?(iltlv\.\d{8}T\d{6}Z\.PVOL\.h5)", page, re.I):
         fmt = "%m/%d/%Y %I:%M %p" if m.group(3) else "%m/%d/%Y %H:%M"
