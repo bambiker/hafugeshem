@@ -1,0 +1,48 @@
+# Redo the radar archive with the hybrid scan (blocked places from a higher elevation) into the archive-hybrid
+# branch. Resumable: run again until "still to do 0".
+name: Hybrid archive
+on:
+  workflow_dispatch:
+    inputs:
+      threads:
+        description: "parallel downloads (keep it gentle: the live site reads the same data site)"
+        default: "3"
+      hours:
+        description: "stop after this many hours (then the work done is saved)"
+        default: "5"
+permissions:
+  contents: write
+concurrency:
+  group: hybrid-archive
+jobs:
+  redo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      IMS_USER: ${{ secrets.IMS_USER }}
+      IMS_PASS: ${{ secrets.IMS_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt requests requests_ntlm
+      - name: Get the archive and the hybrid archive
+        run: |
+          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git clone --quiet --depth 1 --branch archive "$url" archivedir
+          if git ls-remote --exit-code --heads "$url" archive-hybrid >/dev/null; then
+            git clone --quiet --depth 1 --branch archive-hybrid "$url" hybriddir
+          else
+            mkdir hybriddir && cd hybriddir && git init --quiet -b archive-hybrid && git remote add origin "$url"
+          fi
+      - run: python -u hybrid_archive.py --archive archivedir --out hybriddir --threads ${{ inputs.threads }} --hours ${{ inputs.hours }}
+      - name: Save
+        if: always()
+        run: |
+          cd hybriddir
+          git config user.name "github-actions[bot]"; git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -qm "hybrid archive: $(git diff --cached --name-only | wc -l) frames"
+          git push -q origin archive-hybrid

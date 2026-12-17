@@ -108,9 +108,12 @@ class RangeFile(io.RawIOBase):
         return n
 
 
-def read_pvol_remote(name, size, grid, n_el=4):
-    """Like read_pvol, but reads only datasets 1..n_el (ascending elevations) from the data site by byte ranges."""
-    rf = RangeFile(lambda lo, hi: imsdata._curl(imsdata.RAW + name, timeout=120, rng=(lo, hi)), size)
+def read_pvol_remote(name, size, grid, n_el=4, fetch=None):
+    """Like read_pvol, but reads only datasets 1..n_el (ascending elevations) from the data site by byte ranges.
+    fetch(url, lo, hi) -> bytes: another way to get a range (e.g. a kept-alive session); default curl."""
+    get = (lambda lo, hi: fetch(imsdata.RAW + name, lo, hi)) if fetch else \
+          (lambda lo, hi: imsdata._curl(imsdata.RAW + name, timeout=120, rng=(lo, hi)))
+    rf = RangeFile(get, size)
     out = {}
     with h5py.File(io.BufferedReader(rf, 8192), "r") as f:
         for i in range(1, n_el + 1):

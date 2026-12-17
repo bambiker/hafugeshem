@@ -58,16 +58,22 @@ class Hybrid:
         import json
         json.dump({str(k): round(v, 4) for k, v in fac.items()}, open(os.path.join(self.dir, "factors.json"), "w"))
 
-    def field(self, slot, row):
+    def field(self, slot, row, fetch=None):
         """Hybrid rain field (mm/h) of one volume file: each place from its own elevation."""
         p = self._path(slot)
         if os.path.exists(p):
             return np.load(p)["f"].astype(np.float32)
         if self.grid is None:
             self.grid = hs.Grid()
-        sweeps, _, _ = hs.read_pvol_remote(row[0], row[1], self.grid, self.n_el)
+        sweeps, _, _ = hs.read_pvol_remote(row[0], row[1], self.grid, self.n_el, fetch)
         if list(sweeps)[:self.n_el] != self.els[:self.n_el]:
             raise RuntimeError(f"unexpected elevations {list(sweeps)}")
+        with self.lock:
+            return self._finish(p, sweeps)
+
+    lock = __import__("threading").Lock()
+
+    def _finish(self, p, sweeps):
         fac = self._factors()
         base = sweeps[self.els[0]]
         ring = ~self.blocked & (self.grid.s >= CAL_KM[0] * 1000) & (self.grid.s <= CAL_KM[1] * 1000) & (base >= 0.2)
