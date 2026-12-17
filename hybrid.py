@@ -19,6 +19,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUDGET_S = 75          # reading volume files per build, at most (one takes ~25 s)
 MAX_LAG = 15           # minutes: older volume than this, the frame is left as it is
 KEEP_H = 4             # hours of hybrid fields kept in the cache
+# A higher elevation reads more rain than 0.3 deg (hybrid_scan, Dec 2026: at 5-80 km about x2), which left a step at
+# the edge of the filled area. Each volume calibrates itself: in places that are not blocked, 20-80 km from the
+# radar, where both see rain, the higher sweep is scaled to the 0.3 deg one (ratio of sums), averaged over volumes.
+# The amount correction by the composite (rainfix) then scales everything together.
+CAL_KM = (20, 80)
+CAL_MIN_PX = 300       # wet places needed to update a factor
+CAL_KEEP = 0.8         # running average: weight of the previous factor
+CAL_DEFAULT = {0.5: 0.83, 0.9: 0.45, 1.5: 0.39, 2.2: 0.59}   # from the December check, until there is rain
+VERSION = "c1"
 
 
 class Hybrid:
@@ -34,7 +43,19 @@ class Hybrid:
         self.grid = None
 
     def _path(self, slot):
-        return os.path.join(self.dir, f"{slot:%Y%m%d%H%M}.npz")
+        return os.path.join(self.dir, f"{slot:%Y%m%d%H%M}_{VERSION}.npz")
+
+    def _factors(self):
+        import json
+        p = os.path.join(self.dir, "factors.json")
+        try:
+            return {float(k): v for k, v in json.load(open(p)).items()}
+        except Exception:
+            return dict(CAL_DEFAULT)
+
+    def _save_factors(self, fac):
+        import json
+        json.dump({str(k): round(v, 4) for k, v in fac.items()}, open(os.path.join(self.dir, "factors.json"), "w"))
 
     def field(self, slot, row):
         """Hybrid rain field (mm/h) of one volume file: each place from its own elevation."""
@@ -46,7 +67,18 @@ class Hybrid:
         sweeps, _, _ = hs.read_pvol_remote(row[0], row[1], self.grid, self.n_el)
         if list(sweeps)[:self.n_el] != self.els[:self.n_el]:
             raise RuntimeError(f"unexpected elevations {list(sweeps)}")
-        f = np.choose(self.choice, [sweeps[e] for e in self.els[:self.n_el]]).astype(np.float32)
+        fac = self._factors()
+        base = sweeps[self.els[0]]
+        ring = ~self.blocked & (self.grid.s >= CAL_KM[0] * 1000) & (self.grid.s <= CAL_KM[1] * 1000) & (base >= 0.2)
+        for e in self.els[1:self.n_el]:
+            both = ring & (sweeps[e] >= 0.2)
+            if both.sum() >= CAL_MIN_PX:
+                r = float(base[both].sum() / max(sweeps[e][both].sum(), 1e-6))
+                fac[e] = CAL_KEEP * fac.get(e, r) + (1 - CAL_KEEP) * float(np.clip(r, 0.2, 2.0))
+        self._save_factors(fac)
+        self.last_factors = fac
+        f = np.choose(self.choice, [sweeps[e] * (fac.get(e, 1.0) if i else 1.0)
+                                    for i, e in enumerate(self.els[:self.n_el])]).astype(np.float32)
         np.savez_compressed(p, f=f.astype(np.float16))
         return f
 
@@ -56,7 +88,7 @@ class Hybrid:
         pv = hs.pvol_listing(listing_html)
         for f in os.listdir(self.dir):          # drop old cached fields
             try:
-                if f.endswith(".npz") and now_il - __import__("datetime").datetime.strptime(f[:12], "%Y%m%d%H%M") > timedelta(hours=KEEP_H):
+                if f.endswith(".npz") and (VERSION not in f or now_il - __import__("datetime").datetime.strptime(f[:12], "%Y%m%d%H%M") > timedelta(hours=KEEP_H)):
                     os.remove(os.path.join(self.dir, f))
             except ValueError:
                 pass
@@ -94,7 +126,8 @@ class Hybrid:
             out.append((t, g))
         info = {"filled": same + moved, "moved_forward": moved, "volumes_read": read, "failed": failed,
                 "newest_volume": max(have).strftime("%Y-%m-%dT%H:%M:00"), "seconds": round(time.time() - t0, 1),
-                "blocked_share": round(float(self.blocked.mean()), 3)}
+                "blocked_share": round(float(self.blocked.mean()), 3),
+                "factors": {str(k): round(v, 2) for k, v in self._factors().items()}}
         log(f"hybrid: {info}")
         return out, info
 
