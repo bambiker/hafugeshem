@@ -1,0 +1,46 @@
+# Keep the IMS composite radar of rainy times (it leaves the data site after about a month): one zip per day,
+# as assets of the release "composite". Daily for the last two days; run by hand with days=0 for every day
+# still on the data site.
+name: Composite archive
+on:
+  schedule:
+    - cron: "41 1 * * *"          # 03:41/04:41 Israel time
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "last N full days (0 = every day still on the data site)"
+        default: "2"
+permissions:
+  contents: write
+concurrency:
+  group: composite-archive
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      IMS_USER: ${{ secrets.IMS_USER }}
+      IMS_PASS: ${{ secrets.IMS_PASS }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Archive frame names (no file contents) and the zips already kept
+        run: |
+          git clone --quiet --depth 1 --filter=blob:none --no-checkout --branch archive \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" archivedir
+          git -C archivedir ls-tree -r --name-only HEAD > frames.txt
+          wc -l frames.txt
+          gh release view composite --json assets --jq '.assets[].name' > assets.txt 2>/dev/null || \
+            gh release create composite --title "Composite radar archive" \
+              --notes "IMS composite radar (radars + rain gauges), 10-minute PNGs of rainy times, one zip per day (Israel date). Kept because the data site keeps about a month." 
+          touch assets.txt; wc -l assets.txt
+      - run: python -u composite_archive.py --frames frames.txt --have assets.txt --out zips --days ${{ inputs.days || '2' }}
+      - name: Upload
+        if: always()
+        run: |
+          shopt -s nullglob
+          for z in zips/*.zip; do gh release upload composite "$z" --clobber; done
