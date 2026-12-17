@@ -229,11 +229,15 @@ if radar_active:
             feats = dl.features({lag: allf[-1 - lag // 5][1] for lag in dl.LAGS}, U, V, cy, cx, sample_many,
                                 use_terrain=DL.terrain)
             leads = sorted(feats)
-            P = np.concatenate([DL.prob(feats[L]) for L in leads], axis=0)
+            PK = {L: DL.probs(feats[L]) for L in leads}                 # (classes, h, w): rain, then intensity
+            nk = len(DL.adv_thrs)
+            P = np.concatenate([PK[L][k] for k in range(nk) for L in leads], axis=0)   # class-major, then lead
             lname = f"learned_{allf[-1][0]:%Y%m%d%H%M}.png"
             Image.fromarray((np.clip(P, 0, 1) * 255).round().astype(np.uint8), "L").save(os.path.join(out, "data", lname), optimize=True)
             meta["learned"] = {"file": "data/" + lname, "leads": leads, "thr": [round(DL.thr[L], 4) for L in leads],
-                               "ds": dl.DS, "w": int(P.shape[1]), "h": int(P.shape[0] // len(leads))}
+                               "ds": dl.DS, "w": int(P.shape[1]), "h": int(P.shape[0] // (len(leads) * nk)),
+                               "classes": nk, "thr_k": [[round(DL.thr_k[k][L], 4) for L in leads] for k in range(nk)],
+                               "classes_mm": DL.classes_mm}
         except Exception as e:
             print("learned forecast: not made:", e)
 
@@ -246,6 +250,20 @@ if radar_active:
             fix, meta["rain_fix"] = rainfix.for_site(dict(allf), now_il)
         except Exception as e:
             print("rain amounts: not corrected:", e)
+
+    # the learned intensity classes in the map's units (amounts corrected by the composite), and the strongest
+    # rain on the map now: the forecast map keeps amounts inside the class and never above that
+    if meta.get("learned") and meta["learned"].get("classes_mm"):
+        L_ = meta["learned"]; f0 = allf[-1][1]
+        shown0 = rainfix.apply(fix, f0, m.RAIN_MM) if fix else f0
+        def corrected(v):
+            if not fix:
+                return float(v)
+            c = rainfix.apply(fix, np.full(f0.shape, v, np.float32), m.RAIN_MM)
+            return float(np.median(c[c > 0])) if (c > 0).any() else float(v)
+        L_["classes_shown_mm"] = [round(corrected(v), 2) for v in L_["classes_mm"]]
+        wet0 = shown0[shown0 >= m.RAIN_MM]           # a high percentile, not the max: one clutter pixel is not rain
+        L_["max_now_mm"] = round(float(np.percentile(wet0, 99.5)), 1) if wet0.size else 0.0
 
     frames = []
     for t, f in allf[-19:]:          # 90 minutes of radar for the map (each frame ~9 KB)

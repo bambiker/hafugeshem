@@ -25,6 +25,12 @@ USE_TERRAIN = False                # set from --terrain: add the ground channels
 SHORT_LEAD = 10                    # the site's main forecast: moved radar up to here, area method beyond (app.js)
 HEAVY_MM = 2.0                     # "strong rain" for the loss weight and the strong-rain hit rate
 ADV_THR = (10 * np.log10(m.RAIN_MM) - dl.ZERO_DB) / 40.0       # channel-0 value of the rain threshold
+# intensity: one output per threshold (mm/h on the raw radar scale, as archived): rain, moderate, strong.
+# Each says "at least this much"; the map draws the strongest class that passes, with amounts kept inside
+# the class (and under the strongest rain on the radar now), so the model cannot invent 300 mm/h.
+CLASS_MM = [m.RAIN_MM, 2.0, 6.0]
+ADV_THRS = [(10 * np.log10(t) - dl.ZERO_DB) / 40.0 for t in CLASS_MM]
+K = len(CLASS_MM)
 
 
 def load(args):
@@ -104,7 +110,7 @@ def build_samples(frames, max_origins=300):
         for L in targets:
             X = feats[L]
             fut = dl.coarse(frames[t0 + timedelta(minutes=L)])
-            y = (fut >= m.RAIN_MM).astype(np.float32) + (fut >= HEAVY_MM)   # 0 dry, 1 rain, 2 strong rain
+            y = sum((fut >= t).astype(np.float32) for t in CLASS_MM)      # 0 dry, 1 rain, 2 moderate, 3 strong
             near = (X[:3].max(0) > 0.05) | (y > 0)                        # cells with rain around; skip empty sea/desert
             from scipy import ndimage
             mask = ndimage.binary_dilation(near, iterations=6).astype(np.float32)
@@ -120,7 +126,7 @@ class Net(nn.Module):
         super().__init__()
         self.c = nn.ModuleList([nn.Conv2d(cin, w, 3, padding=1, dilation=1), nn.Conv2d(w, w, 3, padding=2, dilation=2),
                                 nn.Conv2d(w, w, 3, padding=4, dilation=4), nn.Conv2d(w, w, 3, padding=8, dilation=8),
-                                nn.Conv2d(w, 1, 1)])
+                                nn.Conv2d(w, K, 1)])
         # residual design: logit = scale * (carried rain - rain threshold) + learned correction.
         # It starts as exactly the advection forecast and only learns what that forecast gets wrong.
         self.scale = nn.Parameter(torch.tensor(30.0))
@@ -128,13 +134,13 @@ class Net(nn.Module):
             self.c[-1].weight.zero_(); self.c[-1].bias.zero_()
 
     def forward(self, x):
-        base = self.scale * (x[:, 0] - ADV_THR)
+        base = self.scale * (x[:, :1] - torch.tensor(ADV_THRS, dtype=x.dtype)[None, :, None, None])
         h = x
         for k, c in enumerate(self.c):
             h = c(h)
             if k < len(self.c) - 1:
                 h = torch.relu(h)
-        return base + h[:, 0]
+        return base + h                                                    # (batch, K, h, w) logits
 
 
 def train(samples, epochs, seed=0, heavy_weight=1.0):
@@ -152,7 +158,11 @@ def train(samples, epochs, seed=0, heavy_weight=1.0):
                 xb, yb, mb = xb.flip(-1), yb.flip(-1), mb.flip(-1)
             # target: rain or not; cells with strong rain count heavy_weight times in the loss
             wb = mb * (1 + (heavy_weight - 1) * (yb >= 2).float())
-            loss = (nn.functional.binary_cross_entropy_with_logits(net(xb), (yb > 0).float(), reduction="none") * wb).sum() / wb.sum()
+            out = net(xb)
+            loss = (nn.functional.binary_cross_entropy_with_logits(out[:, 0], (yb > 0).float(), reduction="none") * wb).sum() / wb.sum()
+            for k in range(1, K):                                          # the intensity classes, half weight
+                loss = loss + 0.5 * (nn.functional.binary_cross_entropy_with_logits(
+                    out[:, k], (yb >= k + 1).float(), reduction="none") * mb).sum() / mb.sum()
             opt.zero_grad(); loss.backward(); opt.step()
         print(f"    epoch {ep + 1}/{epochs}, {mem()}", flush=True)
     return net
@@ -161,10 +171,10 @@ def train(samples, epochs, seed=0, heavy_weight=1.0):
 CAND = np.arange(0.15, 0.71, 0.05)          # probability thresholds tried for "rain"
 
 
-def counts(pred, y, mask):
-    """[hits, misses, false alarms] for rain, then [strong-rain cells caught, strong-rain cells]."""
+def counts(pred, y, mask, k=0):
+    """[hits, misses, false alarms] for class k (rain, moderate, strong), then [strong-rain cells caught, strong-rain cells]."""
     p, yy = pred[mask > 0], y[mask > 0]
-    o, s = yy > 0, yy >= 2
+    o, s = yy >= k + 1, yy >= 2
     return np.array([(p & o).sum(), (~p & o).sum(), (p & ~o).sum(), (p & s).sum(), s.sum()])
 
 
@@ -173,9 +183,21 @@ def score(net, samples):
     out = {L: np.zeros((len(CAND), 5)) for L in dl.LEADS}
     with torch.no_grad():
         for s_ in samples:
-            p = torch.sigmoid(net(torch.from_numpy(s_[0][None].astype(np.float32))))[0].numpy()
+            p = torch.sigmoid(net(torch.from_numpy(s_[0][None].astype(np.float32))))[0, 0].numpy()
             for c, thr in enumerate(CAND):
                 out[s_[4]][c] += counts(p >= thr, s_[1], s_[2])
+    return out
+
+
+def score_classes(net, samples):
+    """{lead: (K, thresholds, 5)}: counts for every intensity class (class 0 = rain, as score())."""
+    out = {L: np.zeros((K, len(CAND), 5)) for L in dl.LEADS}
+    with torch.no_grad():
+        for s_ in samples:
+            p = torch.sigmoid(net(torch.from_numpy(s_[0][None].astype(np.float32))))[0].numpy()
+            for k in range(K):
+                for c, thr in enumerate(CAND):
+                    out[s_[4]][k, c] += counts(p[k] >= thr, s_[1], s_[2], k)
     return out
 
 
@@ -215,7 +237,7 @@ def main():
     if not S:
         sys.exit("no samples: need runs of at least 7 consecutive frames plus later frames")
     adv_thr = ADV_THR
-    report = {}
+    report, ireport = {}, {}
     # validation: the rainy periods are split into up to 4 groups of neighbouring periods (about the same number of
     # samples each); the network is trained without one group and scored on it, for each group in turn. Scores are
     # pooled hits / misses / false alarms on the coarse grid cells, the same cells for the network and advection.
@@ -233,14 +255,21 @@ def main():
         # learned, advection (moved radar only), area method, and the site's main forecast
         # (moved radar up to SHORT_LEAD minutes, area method beyond)
         rows = {L: np.zeros((4, 5)) for L in dl.LEADS}
+        irows = {L: np.zeros((K, 2, 5)) for L in dl.LEADS}             # intensity: learned, moved radar
         for f, held in enumerate(folds):
             tr = [s_ for s_ in S if s_[3] not in held]; te = [s_ for s_ in S if s_[3] in held]
             t1 = time.time()
             net = train(tr, args.cv_epochs, heavy_weight=args.heavy_weight)
             sc_tr, sc_te = score(net, tr), score(net, te)
+            ic_tr, ic_te = score_classes(net, tr), score_classes(net, te)
             for L in dl.LEADS:
                 if not sc_te[L].sum(): continue
                 rows[L][0] += sc_te[L][best_thr(sc_tr, L)]          # threshold chosen on the training part
+                for k in range(1, K):
+                    irows[L][k, 0] += ic_te[L][k][int(np.argmax(pooled_csi(ic_tr[L][k])))]
+                    for s_ in te:
+                        if s_[4] == L:
+                            irows[L][k, 1] += counts(s_[0][0].astype(np.float32) >= ADV_THRS[k], s_[1], s_[2], k)
                 for s_ in te:
                     if s_[4] == L:
                         adv = s_[0][0].astype(np.float32) >= adv_thr
@@ -260,9 +289,18 @@ def main():
                              round(pod_(r[0]), 1), round(pod_(r[1]), 1), round(pod_(r[3]), 1)]
                 print(f"{L:4d}   {csi_(r[0]):5.1f}    {csi_(r[1]):5.1f}   {csi_(r[2]):5.1f}  {csi_(r[3]):5.1f}  |"
                       f"          {pod_(r[0]):5.1f}    {pod_(r[1]):5.1f}  {pod_(r[3]):5.1f}")
+        print("intensity CSI (learned vs moved radar), by class: " + ", ".join(f">= {t} mm/h" for t in CLASS_MM[1:]))
+        for L in dl.LEADS:
+            if irows[L].sum():
+                ireport[L] = [[round(csi_(irows[L][k, 0]), 1), round(csi_(irows[L][k, 1]), 1)] for k in range(1, K)]
+                print(f"{L:4d}   " + "   ".join(f"{a:5.1f} vs {b:5.1f}" for a, b in ireport[L]))
     net = train(S, args.epochs, heavy_weight=args.heavy_weight)
     sc = score(net, S)
     thr = [float(CAND[best_thr(sc, L)]) for L in dl.LEADS]
+    ic = score_classes(net, S)
+    thr_k = [[float(CAND[int(np.argmax(pooled_csi(ic[L][k])))]) if ic[L][k].sum() else 0.5 for L in dl.LEADS]
+             for k in range(K)]
+    thr_k[0] = thr
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     arrs = {}
     for k, c in enumerate(net.c):
@@ -271,15 +309,17 @@ def main():
                        "from": t_from.strftime("%Y-%m-%d %H:%M"), "to": t_to.strftime("%Y-%m-%d %H:%M"),
                        "trained": datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M"), "validation": report,
                        "folds": len(folds), "heavy_weight": args.heavy_weight, "terrain": USE_TERRAIN,
-                       "validation_columns": ["learned", "advection", "main", "strong learned", "strong advection", "strong main"]})
+                       "validation_columns": ["learned", "advection", "main", "strong learned", "strong advection", "strong main"],
+                       "classes_mm": CLASS_MM, "intensity_validation": ireport})
     np.savez(args.out, dil=np.array(Net.DIL), leads=np.array(dl.LEADS), thr=np.array(thr), info=info,
-             scale=np.float32(net.scale.item()), adv_thr=np.float32(ADV_THR), **arrs)
+             scale=np.float32(net.scale.item()), adv_thr=np.float32(ADV_THR), adv_thrs=np.array(ADV_THRS, np.float32),
+             thr_k=np.array(thr_k), classes_mm=np.array(CLASS_MM), **arrs)
     print("saved", args.out, "thresholds", thr)
     # check that the numpy forward pass gives the same numbers as PyTorch
     mdl = dl.Model(args.out)
     with torch.no_grad():
         p0 = torch.sigmoid(net(torch.from_numpy(S[0][0][None].astype(np.float32))))[0].numpy()
-    print("numpy vs torch max diff:", float(np.abs(mdl.prob(S[0][0].astype(np.float32)) - p0).max()))
+    print("numpy vs torch max diff:", float(np.abs(mdl.probs(S[0][0].astype(np.float32), monotone=False) - p0).max()))
 
 
 if __name__ == "__main__":

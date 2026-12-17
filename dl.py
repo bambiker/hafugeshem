@@ -119,13 +119,24 @@ class Model:
         self.info = str(z["info"]) if "info" in z else ""
         self.scale, self.adv_thr = float(z["scale"]), float(z["adv_thr"])
         self.terrain = self.layers[0][0].shape[1] > 4          # trained with the ground channels
+        # intensity (models since Dec 2026): one output per class "at least CLASS_MM mm/h" (raw radar scale)
+        self.adv_thrs = [float(v) for v in z["adv_thrs"]] if "adv_thrs" in z else [self.adv_thr]
+        self.classes_mm = [float(v) for v in z["classes_mm"]] if "classes_mm" in z else []
+        self.thr_k = [{int(l): float(t) for l, t in zip(z["leads"], row)} for row in z["thr_k"]] if "thr_k" in z else [self.thr]
 
-    def prob(self, x):
-        """Residual network: the advection forecast (channel 0) plus a learned correction."""
-        base = self.scale * (x[0] - self.adv_thr)
+    def probs(self, x, monotone=True):
+        """(K, h, w): probability of each intensity class (class 0 = rain). Residual network: the advection
+        forecast (channel 0 against each class threshold) plus a learned correction. monotone: a stronger class
+        is never more likely than a weaker one."""
         h = x
         for k, (W, b, dil) in enumerate(self.layers):
             h = _conv(h, W, b, dil)
             if k < len(self.layers) - 1:
                 h = np.maximum(h, 0)
-        return 1 / (1 + np.exp(-np.clip(base + h[0], -30, 30)))
+        base = np.stack([self.scale * (x[0] - t) for t in self.adv_thrs])
+        p = 1 / (1 + np.exp(-np.clip(base + h[:len(self.adv_thrs)], -30, 30)))
+        return np.minimum.accumulate(p, axis=0) if monotone else p
+
+    def prob(self, x):
+        """Probability of rain (>= RAIN_MM)."""
+        return self.probs(x, monotone=False)[0]

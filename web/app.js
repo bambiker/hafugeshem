@@ -70,16 +70,34 @@ async function loadLearned() {
   for (let i = 0; i < P.length; i++) P[i] = px[i * 4];
   return { ...L, P };
 }
-function learnedP(lead, x, y) {          // probability (0..1) at a full-size pixel, bilinear; null without it
+function learnedP(lead, x, y, cls = 0) {  // probability (0..1) of a class at a full-size pixel, bilinear
   if (!LEARN) return null;
   const k = LEARN.leads.indexOf(lead);
   if (k < 0) return null;
-  const { w, h, ds, P } = LEARN, o = k * w * h;
+  const { w, h, ds, P } = LEARN, o = (cls * LEARN.leads.length + k) * w * h;
   const fx = Math.min(Math.max(x / ds - 0.5, 0), w - 1.001), fy = Math.min(Math.max(y / ds - 0.5, 0), h - 1.001);
   const i = Math.floor(fx), j = Math.floor(fy), ax = fx - i, ay = fy - j, q = o + j * w + i;
   return (P[q] * (1 - ax) * (1 - ay) + P[q + 1] * ax * (1 - ay) + P[q + w] * (1 - ax) * ay + P[q + w + 1] * ax * ay) / 255;
 }
 const learnedRain = (lead, x, y) => { const p = learnedP(lead, x, y); return p === null ? null : p >= LEARN.thr[LEARN.leads.indexOf(lead)]; };
+// intensity: 0 dry, 1 rain, 2 moderate, 3 strong (each class needs the ones below it)
+function learnedClass(lead, x, y) {
+  const n = LEARN.classes || 1, k = LEARN.leads.indexOf(lead);
+  let c = 0;
+  while (c < n && learnedP(lead, x, y, c) >= (LEARN.thr_k ? LEARN.thr_k[c][k] : LEARN.thr[k])) c++;
+  return c;
+}
+// an amount inside class c: the moved radar's own amount when it has one, kept between the class bounds and
+// never above the strongest rain on the radar now (so no invented downpours); otherwise the middle of the class
+function classAmount(c, a) {
+  const B = LEARN.classes_shown_mm;
+  if (!B || !c) return c ? Math.max(a, 0.5) : 0;
+  const top = Math.max(B[B.length - 1], LEARN.max_now_mm || 0);
+  const lo = Math.max(B[c - 1], META.rain_mm), hi = c < B.length ? B[c] : top;
+  if (a >= META.rain_mm) return Math.min(Math.max(a, lo), Math.max(lo, hi * 0.999));
+  return c < B.length ? Math.sqrt(lo * hi) : lo;
+}
+const levelOf = a => { let l = 0; for (let i = 0; i < META.levels_mm.length; i++) if (a >= META.levels_mm[i] - 1e-6) l = i + 1; return l; };
 
 function colorize(lv, w, h) {
   const c = document.createElement("canvas"); c.width = w; c.height = h;
@@ -142,7 +160,7 @@ function forecast(lat, lon) {
       const lastL = LEARN ? LEARN.leads[LEARN.leads.length - 1] : 0;
       const lr = m > 0 ? learnedRain(Math.min(m, lastL), x0, y0) : null;
       if (lr !== null && !isNaN(r)) {
-        const shown = lr ? Math.max(r, wm, META.rain_mm) : Math.min(r, META.rain_mm * 0.8);
+        const shown = lr ? classAmount(learnedClass(Math.min(m, lastL), x0, y0), r >= META.rain_mm ? r : wm) : Math.min(r, META.rain_mm * 0.8);
         out.push({ t: last.time + m, r: shown, p, rain: lr, onPin: lr });
         const [vx, vy] = motionAt(x, y); x -= vx; y -= vy;
         continue;
@@ -374,7 +392,31 @@ function makeForecastFrames() {
     }
     // the learned model decides rain or dry (up to 60 minutes); amounts stay from the moved radar, and where
     // it expects rain the moved radar does not have, light rain is drawn
-    if (LEARN && LEARN.leads.includes(m)) {
+    if (LEARN && LEARN.leads.includes(m) && (LEARN.classes || 1) > 1) {
+      // intensity model: class per pixel from the coarse probabilities (nearest cell: classes are 2.4 km),
+      // the rain-or-dry edge from the smooth rain probability as below
+      const k = LEARN.leads.indexOf(m), { w: cw, h: ch, ds, P } = LEARN, n = LEARN.classes, nl = LEARN.leads.length;
+      const cls = new Uint8Array(cw * ch);
+      for (let q = 0; q < cw * ch; q++) {
+        let c = 1; while (c < n && P[(c * nl + k) * cw * ch + q] >= LEARN.thr_k[c][k] * 255) c++;
+        cls[q] = c;
+      }
+      const T = LEARN.thr_k[0][k] * 255, cache = new Map();
+      for (let y = 0; y < h; y++) {
+        const fy = Math.min(Math.max(y / ds - 0.5, 0), ch - 1.001), j = fy | 0, ay = fy - j, r0 = k * cw * ch + j * cw, r1 = r0 + cw;
+        const cj = Math.min(ch - 1, (y / ds) | 0);
+        for (let x = 0; x < w; x++) {
+          const fx = Math.min(Math.max(x / ds - 0.5, 0), cw - 1.001), i0 = fx | 0, ax = fx - i0;
+          const top = P[r0 + i0] + (P[r0 + i0 + 1] - P[r0 + i0]) * ax, bot = P[r1 + i0] + (P[r1 + i0 + 1] - P[r1 + i0]) * ax;
+          const i = y * w + x;
+          if (top + (bot - top) * ay < T) { lv[i] = 0; continue; }
+          const c = cls[cj * cw + Math.min(cw - 1, (x / ds) | 0)], key = c * 64 + lv[i];
+          let l = cache.get(key);
+          if (l === undefined) { l = levelOf(classAmount(c, lv[i] ? META.levels_mm[lv[i] - 1] : 0)); cache.set(key, l); }
+          lv[i] = l;
+        }
+      }
+    } else if (LEARN && LEARN.leads.includes(m)) {
       const k = LEARN.leads.indexOf(m), T = LEARN.thr[k] * 255, light = META.levels_mm.findIndex(v => v >= 0.5) + 1;
       const { w: cw, h: ch, ds, P } = LEARN, o = k * cw * ch;
       for (let y = 0; y < h; y++) {
