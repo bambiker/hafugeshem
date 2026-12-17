@@ -575,11 +575,24 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
   let deferred = null;
   window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; btn.hidden = false; });
   window.addEventListener("appinstalled", () => { btn.hidden = true; deferred = null; track("app_installed"); });
+  // Without an install prompt (Safari; a link opened inside WhatsApp, Instagram or Facebook; Firefox, Samsung
+  // and other browsers; Chrome after an earlier "no"), the button shows how to install by hand instead.
+  const ua = navigator.userAgent;
+  const inApp = /FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|Telegram|; wv\)/i.test(ua);
+  const mobile = ios || /android/i.test(ua);
+  const helpText = () =>
+    ios && inApp ? 'הקישור נפתח בתוך אפליקציה אחרת. פותחים אותו ב־<b>Safari</b> (בתפריט <b>⋯</b> או <b>⎙</b>: "פתיחה ב־Safari"), ושם: כפתור השיתוף <b>⎙</b> ← <b>"הוספה למסך הבית"</b>.'
+    : ios ? null
+    : inApp ? 'הקישור נפתח בתוך אפליקציה אחרת, ושם אי אפשר להתקין. פותחים אותו בדפדפן (בתפריט <b>⋮</b>: "פתיחה ב־Chrome" או "פתיחה בדפדפן"), ושם לוחצים שוב על 📲.'
+    : 'בתפריט הדפדפן <b>⋮</b> (למעלה או למטה) בוחרים <b>"התקנת אפליקציה"</b> או <b>"הוספה למסך הבית"</b>. זהו, יש לכם אפליקציה 🎉';
   if (ios) btn.hidden = false;                             // Safari has no install prompt: show instructions
+  else if (mobile) setTimeout(() => { if (!deferred) btn.hidden = false; }, inApp ? 0 : 4000);
   btn.onclick = async () => {
     track("install_click");
-    if (deferred) { deferred.prompt(); await deferred.userChoice; deferred = null; btn.hidden = true; }
-    else if (ios) help.hidden = false;
+    if (deferred) { deferred.prompt(); await deferred.userChoice; deferred = null; btn.hidden = true; return; }
+    const t = helpText();
+    if (t) document.getElementById("ioshelp-text").innerHTML = t;
+    help.hidden = false;
   };
   document.getElementById("ioshelp-close").onclick = () => { help.hidden = true; };
 })();
