@@ -222,6 +222,21 @@ if radar_active:
     U, V, ok, (cy, cx) = m.motion_field(fields)
 
 
+    # the learned forecast (most accurate from 10 minutes on, live Dec 2026): rain probability for each lead on the
+    # coarse grid, for the map's forecast frames and the forecast at the pin. One grey PNG, the leads stacked.
+    if DL.ok and len(allf) >= 3 and all((allf[-1][0] - allf[-1 - k][0]) == timedelta(minutes=5 * k) for k in (1, 2)):
+        try:
+            feats = dl.features({lag: allf[-1 - lag // 5][1] for lag in dl.LAGS}, U, V, cy, cx, sample_many,
+                                use_terrain=DL.terrain)
+            leads = sorted(feats)
+            P = np.concatenate([DL.prob(feats[L]) for L in leads], axis=0)
+            lname = f"learned_{allf[-1][0]:%Y%m%d%H%M}.png"
+            Image.fromarray((np.clip(P, 0, 1) * 255).round().astype(np.uint8), "L").save(os.path.join(out, "data", lname), optimize=True)
+            meta["learned"] = {"file": "data/" + lname, "leads": leads, "thr": [round(DL.thr[L], 4) for L in leads],
+                               "ds": dl.DS, "w": int(P.shape[1]), "h": int(P.shape[0] // len(leads))}
+        except Exception as e:
+            print("learned forecast: not made:", e)
+
     # rain amounts on the map: corrected with the IMS composite (radars + gauges), which shows several times
     # more rain than the raw scan. Only amounts change (dry stays dry), and only on the map: the motion,
     # the forecasts' rain/no-rain checks and the stats use the frames as they are.

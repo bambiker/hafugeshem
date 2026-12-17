@@ -57,6 +57,30 @@ async function loadFrame(f) {
   return { time: parseLocal(f.time), mm, lv, url: colorize(lv, c.width, c.height) };
 }
 
+// the learned forecast: rain probability per lead on the coarse grid (one grey PNG, leads stacked), and the
+// threshold above which it means rain. Up to 60 minutes it decides rain or dry on the map and at the pin.
+let LEARN = null;
+async function loadLearned() {
+  const L = META.learned;
+  if (!L) return null;
+  const img = new Image(); img.src = L.file; await img.decode();
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const g = c.getContext("2d"); g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, c.width, c.height).data, P = new Uint8Array(c.width * c.height);
+  for (let i = 0; i < P.length; i++) P[i] = px[i * 4];
+  return { ...L, P };
+}
+function learnedP(lead, x, y) {          // probability (0..1) at a full-size pixel, bilinear; null without it
+  if (!LEARN) return null;
+  const k = LEARN.leads.indexOf(lead);
+  if (k < 0) return null;
+  const { w, h, ds, P } = LEARN, o = k * w * h;
+  const fx = Math.min(Math.max(x / ds - 0.5, 0), w - 1.001), fy = Math.min(Math.max(y / ds - 0.5, 0), h - 1.001);
+  const i = Math.floor(fx), j = Math.floor(fy), ax = fx - i, ay = fy - j, q = o + j * w + i;
+  return (P[q] * (1 - ax) * (1 - ay) + P[q + 1] * ax * (1 - ay) + P[q + w] * (1 - ax) * ay + P[q + w + 1] * ax * ay) / 255;
+}
+const learnedRain = (lead, x, y) => { const p = learnedP(lead, x, y); return p === null ? null : p >= LEARN.thr[LEARN.leads.indexOf(lead)]; };
+
 function colorize(lv, w, h) {
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   const g = c.getContext("2d"), out = g.createImageData(w, h);
@@ -108,10 +132,21 @@ const SHORT_LEAD = 10;
 function forecast(lat, lon) {
   const last = FRAMES[FRAMES.length - 1];
   let [x, y] = toPx(lat, lon);
+  const [x0, y0] = [x, y];
   const out = [];
   for (let m = 0; m <= HORIZON; m++) {
     if (m % 5 === 0) {
       const r = rainAt(last, x, y), { p, wm } = wetFrac(last, x, y, probRadius(m));
+      // the learned model, up to 60 minutes; beyond, its 60-minute answer holds (switching method there made
+      // false breaks right at 65 minutes)
+      const lastL = LEARN ? LEARN.leads[LEARN.leads.length - 1] : 0;
+      const lr = m > 0 ? learnedRain(Math.min(m, lastL), x0, y0) : null;
+      if (lr !== null && !isNaN(r)) {
+        const shown = lr ? Math.max(r, wm, META.rain_mm) : Math.min(r, META.rain_mm * 0.8);
+        out.push({ t: last.time + m, r: shown, p, rain: lr, onPin: lr });
+        const [vx, vy] = motionAt(x, y); x -= vx; y -= vy;
+        continue;
+      }
       // now (m = 0) is what the radar shows; ahead, the area method decides, and the bar shows the rain rate:
       // where it rains, the moved radar's rate or the mean of the rainy pixels around; where dry, below the line
       // up to 10 minutes the moved radar itself wins (whole month: 61% vs 56% at 5 min), from 15 on the area method
@@ -337,6 +372,21 @@ function makeForecastFrames() {
         if (ox >= 0 && oy >= 0 && ox < w && oy < h) lv[y * w + x] = last.lv[oy * w + ox];
       }
     }
+    // the learned model decides rain or dry (up to 60 minutes); amounts stay from the moved radar, and where
+    // it expects rain the moved radar does not have, light rain is drawn
+    if (LEARN && LEARN.leads.includes(m)) {
+      const k = LEARN.leads.indexOf(m), T = LEARN.thr[k] * 255, light = META.levels_mm.findIndex(v => v >= 0.5) + 1;
+      const { w: cw, h: ch, ds, P } = LEARN, o = k * cw * ch;
+      for (let y = 0; y < h; y++) {
+        const fy = Math.min(Math.max(y / ds - 0.5, 0), ch - 1.001), j = fy | 0, ay = fy - j, r0 = o + j * cw, r1 = r0 + cw;
+        for (let x = 0; x < w; x++) {
+          const fx = Math.min(Math.max(x / ds - 0.5, 0), cw - 1.001), i0 = fx | 0, ax = fx - i0;
+          const top = P[r0 + i0] + (P[r0 + i0 + 1] - P[r0 + i0]) * ax, bot = P[r1 + i0] + (P[r1 + i0 + 1] - P[r1 + i0]) * ax;
+          const i = y * w + x;
+          if (top + (bot - top) * ay < T) lv[i] = 0; else if (!lv[i]) lv[i] = light;
+        }
+      }
+    }
     out.push({ time: last.time + m, url: colorize(lv, w, h), fc: m });
   }
   return out;
@@ -468,6 +518,7 @@ async function init() {
   META = await (await fetch("data/nowcast.json", { cache: "no-store" })).json();
   if (META.radar_active === false) { radarOff(); return; }
   FRAMES = await Promise.all(META.frames.map(loadFrame));
+  LEARN = await loadLearned().catch(e => { console.error(e); return null; });
   const { N, S, E, W } = META.bounds;
   map = makeMap().setView([31.9, 34.95], 8);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
@@ -662,6 +713,10 @@ function drawVerification() {
   const advOnly = pick(ecmMode ? "g_advection" : "advection"), areaM = pick(ecmMode ? "g_area" : "area");
   const leadsV = (V && V.leads) || [];
   let adv = areaM.some(v => v !== null) ? areaM.map((v, i) => (leadsV[i] ?? 99) <= SHORT_LEAD ? advOnly[i] : v) : advOnly;
+  // since 17/12 the site's forecast is the learned model up to 60 minutes; where it has no score, the method before
+  const lrnMain = pick(ecmMode ? "g_learned" : "learned") || [];
+  const oldMain = adv;
+  if (lrnMain.some(v => v !== null)) adv = lrnMain.map((v, i) => v ?? oldMain[i]);
   const per = pick(ecmMode ? "g_persistence" : "persistence");
   const ecm = ecmMode ? pick("g_ecmwf") : [];
   const dec = pick(ecmMode ? "g_decay" : "decay") || [];
@@ -672,7 +727,8 @@ function drawVerification() {
   document.getElementById("arealegend").hidden = !area.some(v => v !== null);
   document.getElementById("smolegend").hidden = !smo.some(v => v !== null);
   const lrn = pick(ecmMode ? "g_learned" : "learned") || [];
-  document.getElementById("dllegend").hidden = !LAB || !lrn.some(v => v !== null);
+  // lab: the dashed line is now the method before (moved radar, then the area method), for comparison
+  document.getElementById("dllegend").hidden = !LAB || !oldMain.some(v => v !== null);
   if (!V || !adv.some(v => v !== null)) {
     info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם, אז אין על מה להיבחן 🌤️"
       : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. אנחנו אוספים נתונים בכל יום גשום ⏳";
@@ -703,7 +759,7 @@ function drawVerification() {
   // for the tooltip: every line that is drawn, with its values per lead
   VCHART = { L, xv, W, series: [["adv", adv, "#2563eb"], ["per", per, "#94a3b8"], ["ecm", ecmMode ? ecm : none, "#e8710a"],
     ["dec", dec, "#6941c6"], ["gro", gro, "#0e9384"], ["smo", smo, "#a15c07"], ["area", area, "#dd2590"],
-    ["dl", LAB ? lrn : none, "#65a30d"]].filter(([k, arr]) => on(k) && arr.some(v => v !== null)) };
+    ["dl", LAB ? oldMain : none, "#65a30d"]].filter(([k, arr]) => on(k) && arr.some(v => v !== null)) };
   if (verTipI != null) showVerTip(verTipI);
   document.querySelectorAll(".legend .tog").forEach(el => el.classList.toggle("off", !on(el.dataset.line)));
   line(on("per") ? per : none, "#94a3b8", 2);
@@ -712,7 +768,7 @@ function drawVerification() {
   line(on("gro") ? gro : none, "#0e9384", 2.5, [1.5, 4]);
   line(on("smo") ? smo : none, "#a15c07", 2, [10, 3, 2, 3]);
   line(on("area") ? area : none, "#dd2590", 2.5, [12, 5]);
-  line(LAB && on("dl") ? lrn : none, "#65a30d", 2.5, [8, 4]);
+  line(LAB && on("dl") ? oldMain : none, "#65a30d", 2.5, [8, 4]);
   if (on("adv")) line(adv, "#2563eb", 2.5);
   g.font = "600 11px Rubik, system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {
