@@ -16,7 +16,8 @@ import hybrid_scan as hs
 import nowcast2 as m
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BUDGET_S = 75          # reading volume files per build, at most (one takes ~25 s)
+MAX_READS = 1          # new volume files read per build (one takes ~25 s): more made a run longer than the
+                       # 5 minutes between runs and the site fell behind. Older frames fill as volumes accumulate.
 MAX_LAG = 15           # minutes: older volume than this, the frame is left as it is
 KEEP_H = 4             # hours of hybrid fields kept in the cache
 # A higher elevation reads more rain than 0.3 deg (hybrid_scan, Dec 2026: at 5-80 km about x2), which left a step at
@@ -96,7 +97,7 @@ class Hybrid:
         have = {}
         read = failed = 0
         for t in sorted((t for t in slots if t in pv), reverse=True):      # newest first, within the time budget
-            if not os.path.exists(self._path(t)) and time.time() - t0 > BUDGET_S:
+            if not os.path.exists(self._path(t)) and read + failed >= MAX_READS:
                 continue
             try:
                 cached = os.path.exists(self._path(t))
