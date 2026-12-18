@@ -160,7 +160,7 @@ function forecast(lat, lon) {
       const lastL = LEARN ? LEARN.leads[LEARN.leads.length - 1] : 0;
       const lr = m > 0 ? learnedRain(Math.min(m, lastL), x0, y0) : null;
       if (lr !== null && !isNaN(r)) {
-        const shown = lr ? classAmount(learnedClass(Math.min(m, lastL), x0, y0), r >= META.rain_mm ? r : wm) : Math.min(r, META.rain_mm * 0.8);
+        const shown = lr ? classAmount(Math.max(1, learnedClass(Math.min(m, lastL), x0, y0)), r >= META.rain_mm ? r : wm) : Math.min(r, META.rain_mm * 0.8);
         out.push({ t: last.time + m, r: shown, p, rain: lr, onPin: lr });
         const [vx, vy] = motionAt(x, y); x -= vx; y -= vy;
         continue;
@@ -363,6 +363,7 @@ function update() {
     : `💨 הגשם אצלכם נוסע בכ־${k.spd.toFixed(0)} קמ"ש, ומגיע מ${k.name}`;
   draw(obs, fc, now);
   if (marker) marker.setLatLng([point.lat, point.lon]);
+  pinCells();
 }
 
 // forecast maps for the next hour: the latest frame moved along the motion field (backward trajectories on a
@@ -380,42 +381,20 @@ function makeForecastFrames() {
   for (let m = 1; m <= MAP_FC_MIN; m++) {
     for (let k = 0; k < X.length; k++) { const [vx, vy] = motionAt(X[k], Y[k]); X[k] -= vx; Y[k] -= vy; }
     if (m % 5) continue;
-    const lv = new Uint8Array(w * h);
+    const lv = new Uint8Array(w * h), nz = new Float32Array(w * h), N0 = cellNoise(w, h);
     for (let y = 0; y < h; y++) {
       const fy = y / G, j = Math.floor(fy), ay = fy - j;
       for (let x = 0; x < w; x++) {
         const fx = x / G, i = Math.floor(fx), ax = fx - i, k = j * nx + i;
         const ox = Math.round(X[k] * (1 - ax) * (1 - ay) + X[k + 1] * ax * (1 - ay) + X[k + nx] * (1 - ax) * ay + X[k + nx + 1] * ax * ay);
         const oy = Math.round(Y[k] * (1 - ax) * (1 - ay) + Y[k + 1] * ax * (1 - ay) + Y[k + nx] * (1 - ax) * ay + Y[k + nx + 1] * ax * ay);
-        if (ox >= 0 && oy >= 0 && ox < w && oy < h) lv[y * w + x] = last.lv[oy * w + ox];
+        if (ox >= 0 && oy >= 0 && ox < w && oy < h) { lv[y * w + x] = last.lv[oy * w + ox]; nz[y * w + x] = N0[oy * w + ox]; }
       }
     }
     // the learned model decides rain or dry (up to 60 minutes); amounts stay from the moved radar, and where
     // it expects rain the moved radar does not have, light rain is drawn
     if (LEARN && LEARN.leads.includes(m) && (LEARN.classes || 1) > 1) {
-      // intensity model: class per pixel from the coarse probabilities (nearest cell: classes are 2.4 km),
-      // the rain-or-dry edge from the smooth rain probability as below
-      const k = LEARN.leads.indexOf(m), { w: cw, h: ch, ds, P } = LEARN, n = LEARN.classes, nl = LEARN.leads.length;
-      const cls = new Uint8Array(cw * ch);
-      for (let q = 0; q < cw * ch; q++) {
-        let c = 1; while (c < n && P[(c * nl + k) * cw * ch + q] >= LEARN.thr_k[c][k] * 255) c++;
-        cls[q] = c;
-      }
-      const T = LEARN.thr_k[0][k] * 255, cache = new Map();
-      for (let y = 0; y < h; y++) {
-        const fy = Math.min(Math.max(y / ds - 0.5, 0), ch - 1.001), j = fy | 0, ay = fy - j, r0 = k * cw * ch + j * cw, r1 = r0 + cw;
-        const cj = Math.min(ch - 1, (y / ds) | 0);
-        for (let x = 0; x < w; x++) {
-          const fx = Math.min(Math.max(x / ds - 0.5, 0), cw - 1.001), i0 = fx | 0, ax = fx - i0;
-          const top = P[r0 + i0] + (P[r0 + i0 + 1] - P[r0 + i0]) * ax, bot = P[r1 + i0] + (P[r1 + i0 + 1] - P[r1 + i0]) * ax;
-          const i = y * w + x;
-          if (top + (bot - top) * ay < T) { lv[i] = 0; continue; }
-          const c = cls[cj * cw + Math.min(cw - 1, (x / ds) | 0)], key = c * 64 + lv[i];
-          let l = cache.get(key);
-          if (l === undefined) { l = levelOf(classAmount(c, lv[i] ? META.levels_mm[lv[i] - 1] : 0)); cache.set(key, l); }
-          lv[i] = l;
-        }
-      }
+      cellFrame(lv, nz, m);
     } else if (LEARN && LEARN.leads.includes(m)) {
       const k = LEARN.leads.indexOf(m), T = LEARN.thr[k] * 255, light = META.levels_mm.findIndex(v => v >= 0.5) + 1;
       const { w: cw, h: ch, ds, P } = LEARN, o = k * cw * ch;
@@ -429,10 +408,110 @@ function makeForecastFrames() {
         }
       }
     }
-    out.push({ time: last.time + m, url: colorize(lv, w, h), fc: m });
+    out.push({ time: last.time + m, url: colorize(lv, w, h), fc: m, lv });
   }
   return out;
 }
+
+// The map draws the learned forecast as rain cells, like a real radar, not as smooth areas: in each ~29 km block
+// it keeps as much rain as the model expects (sum of its probabilities x CELL_GAIN, so the wet area matches the
+// real one), placed where the moved radar has cells, else in a cell-sized pattern that moves with the wind.
+// Checked on 40 rain events: as good as the smooth drawing within 10 km at every lead, better for moderate rain.
+// The words at the pin keep the smooth probability (more exact there); pinCells() makes the map agree with them.
+const CELL_BLOCK = 48, CELL_GAIN = 1.5, CELL_ADV = 0.6, CELL_NOISE = 0.12, CELL_MINP = 0.05;
+let NOISE = null;
+function cellNoise(w, h) {
+  if (NOISE && NOISE.length === w * h) return NOISE;
+  let seed = 12345;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  let a = new Float32Array(w * h), b = new Float32Array(w * h);
+  for (let i = 0; i < a.length; i++) a[i] = rnd() + rnd() + rnd() - 1.5;
+  const R = 3;                                    // box blur x2 in both directions ~ gaussian, cells ~3-5 km
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < h; y++) { let acc = 0; const o = y * w;
+      for (let x = -R; x < w; x++) { if (x + R < w) acc += a[o + x + R]; if (x - R - 1 >= 0) acc -= a[o + x - R - 1]; if (x >= 0) b[o + x] = acc; } }
+    for (let x = 0; x < w; x++) { let acc = 0;
+      for (let y = -R; y < h; y++) { if (y + R < h) acc += b[(y + R) * w + x]; if (y - R - 1 >= 0) acc -= b[(y - R - 1) * w + x]; if (y >= 0) a[y * w + x] = acc; } }
+  }
+  let ss = 0; for (let i = 0; i < a.length; i++) ss += a[i] * a[i];
+  const sd = Math.sqrt(ss / a.length) || 1;
+  for (let i = 0; i < a.length; i++) a[i] /= sd;
+  return (NOISE = a);
+}
+function cellFrame(lv, nz, m) {
+  const [w, h] = META.size, k = LEARN.leads.indexOf(m), { w: cw, h: ch, ds, P } = LEARN, n = LEARN.classes, nl = LEARN.leads.length;
+  const B = LEARN.classes_shown_mm || [META.rain_mm, 2, 6];
+  const mm = lv.map(l => l), lvmm = i => (mm[i] ? META.levels_mm[mm[i] - 1] : 0);
+  const pf = new Float32Array(w * h), cls = new Uint8Array(w * h), allowed = new Uint8Array(w * h).fill(1);
+  const BINS = 512, LO = -1, HI = 2.2, hist = new Uint32Array(BINS), sc = new Float32Array(CELL_BLOCK * CELL_BLOCK);
+  for (let c = 0; c < n; c++) {
+    const o = (c * nl + k) * cw * ch;
+    for (let y = 0; y < h; y++) {                 // this class's probability on the full grid, bilinear
+      const fy = Math.min(Math.max(y / ds - 0.5, 0), ch - 1.001), j = fy | 0, ay = fy - j, r0 = o + j * cw, r1 = r0 + cw;
+      for (let x = 0; x < w; x++) {
+        const fx = Math.min(Math.max(x / ds - 0.5, 0), cw - 1.001), i0 = fx | 0, ax = fx - i0;
+        const top = P[r0 + i0] + (P[r0 + i0 + 1] - P[r0 + i0]) * ax, bot = P[r1 + i0] + (P[r1 + i0 + 1] - P[r1 + i0]) * ax;
+        pf[y * w + x] = (top + (bot - top) * ay) / 255;
+      }
+    }
+    const thr = B[c];
+    for (let by = 0; by < h; by += CELL_BLOCK) for (let bx = 0; bx < w; bx += CELL_BLOCK) {
+      const y1 = Math.min(h, by + CELL_BLOCK), x1 = Math.min(w, bx + CELL_BLOCK);
+      let sum = 0, cnt = 0, q = 0;
+      hist.fill(0);
+      for (let y = by; y < y1; y++) for (let x = bx; x < x1; x++, q++) {
+        const i = y * w + x, p = pf[i];
+        sum += p;
+        if (!allowed[i] || p < CELL_MINP) { sc[q] = -Infinity; continue; }
+        const v = p + (lvmm(i) >= thr ? CELL_ADV : 0) + CELL_NOISE * nz[i];
+        sc[q] = v; cnt++;
+        hist[Math.min(BINS - 1, Math.max(0, ((v - LO) / (HI - LO) * BINS) | 0))]++;
+      }
+      let want = Math.min(cnt, Math.round(sum * CELL_GAIN));
+      if (!want) continue;
+      let cut = BINS - 1, got = hist[cut];      // the score above which the block's wanted number of pixels lie
+      while (got < want && cut > 0) got += hist[--cut];
+      const vcut = LO + cut / BINS * (HI - LO);
+      q = 0;
+      for (let y = by; y < y1; y++) for (let x = bx; x < x1; x++, q++) if (sc[q] >= vcut) cls[y * w + x] = c + 1;
+    }
+    for (let i = 0; i < w * h; i++) allowed[i] = cls[i] === c + 1 ? 1 : 0;
+  }
+  const cache = new Map();
+  for (let i = 0; i < w * h; i++) {
+    const c = cls[i];
+    if (!c) { lv[i] = 0; continue; }
+    const key = c * 64 + mm[i];
+    let l = cache.get(key);
+    if (l === undefined) { l = levelOf(classAmount(c, lvmm(i))); cache.set(key, l); }
+    lv[i] = l;
+  }
+}
+// the map agrees with the words at the pin: a small patch (~2 km) around it shows what the text says there
+let PIN_PATCHED = null;
+function pinCells() {
+  if (!FC_FRAMES.length || !LEARN || (LEARN.classes || 1) < 2) return;
+  const [w, h] = META.size, [px, py] = toPx(point.lat, point.lon).map(Math.round), R = 3;
+  const key = px + "," + py;
+  if (PIN_PATCHED === key) return;
+  PIN_PATCHED = key;
+  for (const f of FC_FRAMES) {
+    if (!f.lv || !LEARN.leads.includes(f.fc)) continue;
+    const lv = f.lv.slice();
+    if (px >= 0 && py >= 0 && px < w && py < h) {
+      const c = learnedRain(f.fc, px, py) ? Math.max(1, learnedClass(f.fc, px, py)) : 0;   // as the words say
+      const here = lv[py * w + px] ? META.levels_mm[lv[py * w + px] - 1] : 0;
+      const l = c ? (lv[py * w + px] && learnedClassOfLevel(here) === c ? lv[py * w + px] : levelOf(classAmount(c, here))) : 0;
+      for (let y = Math.max(0, py - R); y <= Math.min(h - 1, py + R); y++)
+        for (let x = Math.max(0, px - R); x <= Math.min(w - 1, px + R); x++)
+          if ((x - px) ** 2 + (y - py) ** 2 <= R * R) lv[y * w + x] = l;
+    }
+    f.url = colorize(lv, w, h);
+  }
+  const cur = mapFrames()[frameIdx];
+  if (cur && cur.fc) overlay.setUrl(cur.url);
+}
+const learnedClassOfLevel = a => { const B = LEARN.classes_shown_mm; let c = 0; while (B && c < B.length && a >= B[c]) c++; return c; };
 
 function timeline() {
   // the bar under the slider: past frames grey, forecast frames purple, a red line at "now"
@@ -448,7 +527,7 @@ function setFrames() {
   showFrame(FRAMES.length - 1);
   timeline();
   setTimeout(() => {          // after the page has drawn; ~0.3 s of work
-    FC_FRAMES = makeForecastFrames();
+    FC_FRAMES = makeForecastFrames(); PIN_PATCHED = null; pinCells();
     sl.max = mapFrames().length - 1;
     // open on the frame closest to now: when the last scan is 5+ minutes old that is our estimate of now (the scan
     // moved forward 5, 10, 15... minutes), which beats the old scan at every lead (verification)
