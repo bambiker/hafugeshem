@@ -11,6 +11,9 @@ on:
         description: "Also give the network the ground the rain crosses (height, ridges, sea)"
         type: boolean
         default: false
+      archive_branch:
+        description: "Which radar archive to learn from (archive-hybrid = redone with the higher angles)"
+        default: "archive"
       validate:
         description: "Also test on rain periods left out (about half the run time)"
         type: boolean
@@ -24,7 +27,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: train-${{ inputs.heavy_weight || '1' }}-${{ inputs.terrain || false }}-${{ inputs.validate }}
+  group: train-${{ inputs.heavy_weight || '1' }}-${{ inputs.terrain || false }}-${{ inputs.validate }}-${{ inputs.archive_branch || 'archive' }}
   cancel-in-progress: false
 jobs:
   train:
@@ -37,7 +40,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt && pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Get the radar archive
-        run: git clone --quiet --depth 1 --branch archive "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" archivedir
+        run: git clone --quiet --depth 1 --branch "${{ inputs.archive_branch || 'archive' }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" archivedir
       - name: Anything new since the last training?
         id: new
         run: |
@@ -54,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: model-weight-${{ inputs.heavy_weight || '1' }}${{ inputs.terrain && '-terrain' || '' }}
+          name: model-weight-${{ inputs.heavy_weight || '1' }}${{ inputs.terrain && '-terrain' || '' }}-${{ inputs.archive_branch || 'archive' }}
           path: model/dl.npz
           retention-days: 14
       - name: Commit the new weights
