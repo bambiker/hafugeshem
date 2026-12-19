@@ -1,0 +1,55 @@
+# One-off: what the IMS station API (Envista) gives for rain gauges. Prints summaries only, never the key.
+name: Probe IMS rain gauges
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - env:
+          IMS_API_TOKEN: ${{ secrets.IMS_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os, json, requests
+          tok = os.environ["IMS_API_TOKEN"].strip()
+          print("key length", len(tok))
+          H = {"Authorization": f"ApiToken {tok}"}
+          B = "https://api.ims.gov.il/v1/envista"
+          r = requests.get(B + "/stations", headers=H, timeout=60)
+          print("stations:", r.status_code, len(r.content))
+          if r.status_code != 200:
+              print(r.text[:300]); raise SystemExit
+          st = r.json()
+          print("first station keys:", list(st[0].keys()))
+          print("first station:", json.dumps(st[0], ensure_ascii=False)[:800])
+          rain = []
+          for s in st:
+              for mo in s.get("monitors", []):
+                  if mo.get("name", "").lower().startswith("rain") and mo.get("active", True):
+                      rain.append((s["stationId"], s["name"], mo.get("channelId"), mo.get("name"), mo.get("units"),
+                                   s.get("active"), (s.get("location") or {}).get("latitude"), (s.get("location") or {}).get("longitude")))
+          print("stations:", len(st), "with a rain channel:", len(rain), "active:", sum(1 for x in rain if x[5]))
+          names = sorted({x[3] for x in rain}); print("rain channel names:", names)
+          for x in rain[:8]: print(x)
+          act = [x for x in rain if x[5]]
+          for sid, nm, ch, *_ in act[:2]:
+              for path in (f"/stations/{sid}/data/{ch}?from=2026/12/16&to=2026/12/17", f"/stations/{sid}/data/{ch}/latest"):
+                  q = requests.get(B + path, headers=H, timeout=60)
+                  print(nm, path, q.status_code, len(q.content))
+                  if q.status_code == 200 and q.content:
+                      d = q.json(); data = d.get("data", [])
+                      print("  records", len(data), "sample", json.dumps(data[:2], ensure_ascii=False)[:500])
+                      wet = [x for x in data if any((c.get("value") or 0) > 0 for c in x.get("channels", []))]
+                      print("  wet records", len(wet), json.dumps(wet[:2], ensure_ascii=False)[:400])
+          # how far back: one station, a month ago
+          sid, nm, ch, *_ = act[0]
+          q = requests.get(B + f"/stations/{sid}/data/{ch}?from=2026/11/15&to=2026/12/19", headers=H, timeout=120)
+          print("month range", q.status_code, len(q.content), q.json().get("data", [{}])[0].get("datetime") if q.status_code == 200 and q.content else "")
+          PY
