@@ -805,9 +805,9 @@ document.addEventListener("click", e => {
   drawVerification();
 });
 
-// lab mode only: which learned model the site is running now, and how it did in its own training test
+// which learned model the site is running now, and how it did in its own training test (for everyone since 19/12)
 function labInfo() {
-  const d = LAB && META && META.learned_model; if (!d) return "";
+  const d = META && META.learned_model; if (!d) return "";
   const when = d.trained ? `${d.trained.slice(8, 10)}/${d.trained.slice(5, 7)} ${d.trained.slice(11, 16)}` : "?";
   // newer models report [learned, moved radar, main forecast, ...]: compare with the site's main forecast then
   const v = d.validation || {}, vsMain = Object.values(v).some(r => r.length > 2);
@@ -849,11 +849,11 @@ function drawVerification() {
   document.getElementById("smolegend").hidden = !smo.some(v => v !== null);
   const lrn = pick(ecmMode ? "g_learned" : "learned") || [];
   // lab: the dashed line is now the method before (moved radar, then the area method), for comparison
-  document.getElementById("dllegend").hidden = !LAB || !oldMain.some(v => v !== null);
+  document.getElementById("dllegend").hidden = !oldMain.some(v => v !== null);
   if (!V || !adv.some(v => v !== null)) {
     info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם, אז אין על מה להיבחן 🌤️"
       : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. אנחנו אוספים נתונים בכל יום גשום ⏳";
-    if (LAB) info.innerHTML += labInfo();      // the learned model's info shows even without new checks
+    info.innerHTML += labInfo();      // the learned model's info shows even without new checks
     VCHART = null; showVerTip(null);
     return;
   }
@@ -880,7 +880,7 @@ function drawVerification() {
   // for the tooltip: every line that is drawn, with its values per lead
   VCHART = { L, xv, W, series: [["adv", adv, "#2563eb"], ["per", per, "#94a3b8"], ["ecm", ecmMode ? ecm : none, "#e8710a"],
     ["dec", dec, "#6941c6"], ["gro", gro, "#0e9384"], ["smo", smo, "#a15c07"], ["area", area, "#dd2590"],
-    ["dl", LAB ? oldMain : none, "#65a30d"]].filter(([k, arr]) => on(k) && arr.some(v => v !== null)) };
+    ["dl", oldMain, "#65a30d"]].filter(([k, arr]) => on(k) && arr.some(v => v !== null)) };
   if (verTipI != null) showVerTip(verTipI);
   document.querySelectorAll(".legend .tog").forEach(el => el.classList.toggle("off", !on(el.dataset.line)));
   line(on("per") ? per : none, "#94a3b8", 2);
@@ -889,7 +889,7 @@ function drawVerification() {
   line(on("gro") ? gro : none, "#0e9384", 2.5, [1.5, 4]);
   line(on("smo") ? smo : none, "#a15c07", 2, [10, 3, 2, 3]);
   line(on("area") ? area : none, "#dd2590", 2.5, [12, 5]);
-  line(LAB && on("dl") ? oldMain : none, "#65a30d", 2.5, [8, 4]);
+  line(on("dl") ? oldMain : none, "#65a30d", 2.5, [8, 4]);
   if (on("adv")) line(adv, "#2563eb", 2.5);
   g.font = "600 11px Rubik, system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {
