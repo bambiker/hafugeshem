@@ -1022,3 +1022,45 @@ async function nameThePoint(p) {
     }
   });
 })();
+
+
+// lab mode only: the radar and the forecasts against the IMS rain gauges (gauge_check.py, daily, `gauges` branch)
+const GAUGE_URL = "https://raw.githubusercontent.com/bambiker/hafugeshem/gauges/gauges.json";
+let GAUGES = null, gaugePeriod = "all";
+async function drawGauges() {
+  const el = document.getElementById("gaugelab");
+  if (!LAB || !el) return;
+  el.hidden = false;
+  if (!GAUGES) {
+    el.textContent = "🧪 טוען בדיקה מול מדי הגשם…";
+    try { GAUGES = await (await fetch(GAUGE_URL + "?t=" + Math.floor(Date.now() / 600000))).json(); }
+    catch (e) { el.textContent = "🧪 הבדיקה מול מדי הגשם עוד לא זמינה"; return; }
+  }
+  const S = GAUGES[gaugePeriod];
+  const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "–";
+  const sc = n => { const [h, mi, f] = n; return { pod: pct(h, h + mi), far: pct(f, h + f), csi: pct(h, h + mi + f), n: h + mi }; };
+  const ratio = o => o && o.sum_g ? "פי " + (o.sum_x / o.sum_g).toFixed(2) : "–";
+  const dd = d => d ? d.slice(8, 10) + "/" + d.slice(5, 7) : "?";
+  const row = (name, o, amount = true) => { if (!o) return ""; const s = sc(o.n);
+    return `<tr><td>${name}</td><td>${s.pod}</td><td>${s.far}</td><td><b>${s.csi}</b></td>${amount ? `<td>${ratio(o)}</td>` : ""}</tr>`; };
+  const th = `style="text-align:right;font-weight:600;padding:2px 6px"`, tbl = `style="border-collapse:collapse;width:100%;margin:4px 0 10px"`;
+  const head = amount => `<tr><th ${th}></th><th ${th}>תפס</th><th ${th}>שווא</th><th ${th}>ציון</th>${amount ? `<th ${th}>כמות</th>` : ""}</tr>`;
+  let h = `<b>🧪 מול מדי הגשם של השמ"ט</b> (רק במצב מעבדה)<br>` +
+    `<span class="note">${S.days} ימי גשם, ${dd(S.from)}–${dd(S.to)} · ${GAUGES.stations} תחנות עד ${GAUGES.max_km} ק"מ מהמכ"ם · ` +
+    `גשם = לפחות ${GAUGES.gauge_mm} מ"מ במד. <b>תפס</b> = כמה מהגשם שנמדד בקרקע זוהה, <b>שווא</b> = כמה מהגשם שזוהה לא נמדד, ` +
+    `<b>ציון</b> = כמה צדקנו מתוך כל הפעמים שהיה או זוהה גשם, <b>כמות</b> = הכמות לעומת המד.</span> ` +
+    `<button id="gaugeper" style="font:inherit;font-size:12px;border:1px solid #d0d5dd;background:#fff;border-radius:999px;padding:2px 10px;cursor:pointer">${gaugePeriod === "all" ? "הצג 7 ימים אחרונים" : "הצג את כל התקופה"}</button>`;
+  h += `<div style="margin-top:8px"><b>המכ"ם עכשיו, כל 10 דקות</b></div><table ${tbl}>${head(true)}` +
+    row('מכ"ם גולמי', S.now.raw) + row('מכ"ם משולב (מכ"מים + מדים)', S.now.composite) + `</table>`;
+  if (S.hourly) h += `<div><b>לפי שעה, עם ECMWF</b></div><table ${tbl}>${head(true)}` +
+    row("ECMWF", S.hourly.ecmwf) + row('מכ"ם גולמי', S.hourly.raw) + row('מכ"ם משולב', S.hourly.composite) + `</table>`;
+  const L = GAUGES.leads.map(String);
+  const csiF = k => L.map(l => { const n = S.forecast[k][l]; return n[0] + n[1] + n[2] ? pct(n[0], n[0] + n[1] + n[2]) : "–"; });
+  h += `<div><b>התחזיות, ציון לפי דקות קדימה</b></div><table ${tbl}><tr><th ${th}></th>${L.map(l => `<th ${th}>${l}</th>`).join("")}</tr>` +
+    [["מה שהיה הוא שיהיה", "persistence"], ['הזזת המכ"ם', "advection"], ["למידת מכונה", "learned"]]
+      .map(([nm, k]) => `<tr><td>${nm}</td>${csiF(k).map(v => `<td>${v}</td>`).join("")}</tr>`).join("") + `</table>`;
+  if (S.learned_in_training_days) h += `<span class="note">⚠️ ${S.learned_in_training_days} מהימים האלה היו בנתונים שעליהם הלמידה אומנה, אז שם הציון שלה אופטימי.</span>`;
+  el.innerHTML = h;
+  document.getElementById("gaugeper").onclick = () => { gaugePeriod = gaugePeriod === "all" ? "week" : "all"; drawGauges(); };
+}
+document.getElementById("verdetails")?.addEventListener("toggle", e => { if (e.target.open) drawGauges(); });

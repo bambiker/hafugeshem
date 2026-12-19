@@ -1,0 +1,74 @@
+# The radar and the forecasts against the IMS rain gauges (lab section of the site). Daily for the last days;
+# by hand with from=YYYY-MM-DD to fill the past (as far back as the radar archive and the composites go).
+# Results on the `gauges` branch (one JSON per day + gauges.json, which the page reads in lab mode).
+name: Gauge check
+on:
+  schedule:
+    - cron: "23 3 * * *"          # after the composite archive (01:41 UTC)
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "last N full days"
+        default: "3"
+      from:
+        description: "or every day from this date (YYYY-MM-DD)"
+        default: ""
+      force:
+        description: "check again days already checked"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: gauge-check
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMS_API_TOKEN: ${{ secrets.IMS_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt requests
+      - name: Get the results branch and the radar archives
+        run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}"
+          if git ls-remote --exit-code --heads "$url" gauges >/dev/null; then
+            git clone --quiet --depth 1 --branch gauges "$url" gaugesdir
+          else
+            mkdir gaugesdir && cd gaugesdir && git init --quiet -b gauges && git remote add origin "$url" && cd ..
+          fi
+          git clone --quiet --depth 1 --branch archive "$url" arch_live
+          git clone --quiet --depth 1 --branch archive-hybrid "$url" arch_hybrid || mkdir arch_hybrid
+      - name: Get the composites
+        run: |
+          mkdir -p zips
+          from="${{ inputs.from }}"
+          if [ -n "$from" ]; then
+            gh release download composite -R "${{ github.repository }}" -p "composite-*.zip" -D zips || true
+          else
+            for k in 1 2 3 4 5; do
+              d=$(TZ=Asia/Jerusalem date -d "-$k day" +%Y-%m-%d)
+              gh release download composite -R "${{ github.repository }}" -p "composite-$d.zip" -D zips || true
+            done
+          fi
+          ls zips | wc -l
+      - name: Check
+        run: |
+          args="--days ${{ inputs.days || '3' }}"
+          [ -n "${{ inputs.from }}" ] && args="--from ${{ inputs.from }}"
+          ${{ inputs.force && 'args="$args --force"' || 'true' }}
+          python gauge_check.py --archive arch_live --archive arch_hybrid --composites zips --out gaugesdir $args
+      - name: Save
+        if: always()
+        run: |
+          cd gaugesdir
+          git add -A
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Gauge check"
+          git push --quiet origin gauges
