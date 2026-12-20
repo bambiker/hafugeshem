@@ -34,6 +34,7 @@ API = "https://api.ims.gov.il/v1/envista"
 GAUGE_MM = 0.1                 # mm in 10 minutes: one tip of the gauge
 LEADS = (10, 20, 30, 40, 50, 60)
 ORIGIN_EVERY = 20              # minutes
+MIN_ANSWERED = 0.7             # share of the stations that must answer, else nothing is saved
 MAX_KM = 150                   # stations farther from the radar are left out (the beam is too high there)
 MM = np.array([0.0] + sorted(n.CB_MM), np.float32)
 five = timedelta(minutes=5)
@@ -105,7 +106,7 @@ def gauge_series(st, tok, d0, d1):
     """{station id: {Israel time (end of 10 min): mm}} for dates d0..d1 (inclusive)."""
     from concurrent.futures import ThreadPoolExecutor
     url = lambda s: f"/stations/{s['id']}/data/{s['ch']}?from={d0:%Y/%m/%d}&to={d1 + timedelta(days=1):%Y/%m/%d}"
-    with ThreadPoolExecutor(4) as ex:                   # a few at a time: a station that does not answer waits alone
+    with ThreadPoolExecutor(1) as ex:                   # one at a time: the API stops answering when asked in parallel
         replies = list(ex.map(lambda s: api_get(url(s), tok), st))
     out = {}
     for k, (s, js) in enumerate(zip(st, replies)):
@@ -324,6 +325,9 @@ def main():
     print(f"{len(st)} stations within {MAX_KM} km; days to check: {len(want)}", flush=True)
     if want:
         G = gauge_series(st, tok, want[0], want[-1])
+        answered = sum(1 for v in G.values() if v)
+        if answered < MIN_ANSWERED * len(st):              # keep the results we have rather than thinner ones
+            raise SystemExit(f"only {answered}/{len(st)} stations answered: nothing saved, try again later")
         E = ecmwf_series(st, want[0], want[-1])
         print(f"ECMWF: {sum(len(v) for v in E.values())} station-hours", flush=True)
         F = Frames(a.archive); C = Composites(a.composites)
