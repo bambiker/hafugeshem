@@ -60,7 +60,32 @@ def comp_listing():
     return {comp_time(f"radar280comp_{s}.png"): f"radar280comp_{s}.png" for s in names}, up, html
 
 
-def decode_comp(png):
+# The images are smoothed: next to a class boundary a pixel is a blend of the two neighbouring legend colours
+# (dark blue 0.5 + bright green 0.8 make a teal that is nearest to dark green 1.5). So a colour is placed on the
+# legend's colour path (the segment between two neighbouring classes nearest to it) and its value interpolated
+# there, in log, between the classes' middles (geometric mean of each class's bounds; 20-25 for the top one).
+CLS_MID = np.sqrt(CLS_MM10 * np.append(CLS_MM10[1:], 25.0))
+
+
+def decode_comp(png, values=None):
+    """Composite PNG -> mm/h on its own 1122 grid (mm in 10 minutes x6), colours read along the legend's colour
+    path (see CLS_MID); pixels with alpha < 128 (the soft edge) are dry."""
+    a = np.asarray(Image.open(io.BytesIO(png)).convert("RGBA"))
+    out = np.zeros(a.shape[:2], np.float32)
+    on = a[..., 3] >= 128
+    if on.any():
+        rgb = a[on][:, :3].astype(np.float32)
+        P0, P1 = CLS_RGB[:-1].astype(np.float32), CLS_RGB[1:].astype(np.float32)
+        D = P1 - P0
+        t = np.clip(((rgb[:, None, :] - P0[None]) * D[None]).sum(-1) / (D ** 2).sum(-1)[None], 0, 1)
+        d2 = ((P0[None] + t[..., None] * D[None] - rgb[:, None, :]) ** 2).sum(-1)
+        k = d2.argmin(1); tk = t[np.arange(len(k)), k]
+        lv = np.log(CLS_MID if values is None else values)
+        out[on] = np.exp(lv[k] * (1 - tk) + lv[k + 1] * tk) * 6.0
+    return out
+
+
+def decode_comp_nearest(png):
     """Composite PNG -> mm/h on its own 1122 grid (class lower bound x6; edges half-transparent count from alpha 128)."""
     a = np.asarray(Image.open(io.BytesIO(png)).convert("RGBA"))
     out = np.zeros(a.shape[:2], np.float32)

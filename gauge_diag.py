@@ -12,6 +12,23 @@ d0, d1 = date.fromisoformat(a.d0), date.fromisoformat(a.d1)
 st = gc.stations(tok); G = gc.gauge_series(st, tok, d0, d1); C = gc.Composites(a.composites)
 times = sorted(t for t in C.zips if d0 <= t.date() <= d1)
 print(f"{len(st)} stations, {len(times)} composites", flush=True)
+VARIANTS = {"old (nearest colour)": lambda b: cc.decode_comp_nearest(b), "path, class middle": lambda b: cc.decode_comp(b),
+            "path, class lower bound": lambda b: cc.decode_comp(b, cc.CLS_MM10)}
+vt = {}
+for nm, f in VARIANTS.items():
+    gs = xs = 0.0; xs_w = gs_w = 0.0; pairs = []
+    for T in times[::2]:
+        z, name = C.zips[T]; c = f(z.read(name)) / 6.0
+        for s in st:
+            g = G.get(s["id"], {}).get(T)
+            if g is None: continue
+            x = float(c[s["crow"], s["ccol"]]); gs += g; xs += x; pairs.append((g, x))
+    P = np.array(pairs); both = (P[:, 0] >= 0.1) & (P[:, 1] > 0)
+    print(f"{nm:26s}: composite/gauge x{xs / gs:.2f}; where both wet x{P[both, 1].sum() / P[both, 0].sum():.2f}; "
+          f"correlation {np.corrcoef(P[:, 0], P[:, 1])[0, 1]:.3f}", flush=True)
+    edges = [0, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 99]
+    print("   by composite amount: " + " | ".join(f"{lo}-{hi}: n {((P[:, 1] >= lo) & (P[:, 1] < hi)).sum()} gauge {P[(P[:, 1] >= lo) & (P[:, 1] < hi), 0].mean() if ((P[:, 1] >= lo) & (P[:, 1] < hi)).any() else 0:.2f}"
+                                       for lo, hi in zip(edges[1:-1], edges[2:])), flush=True)
 cache = {}
 def comp(t):
     if t not in cache:
