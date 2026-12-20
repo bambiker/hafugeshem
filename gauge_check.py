@@ -39,10 +39,10 @@ MM = np.array([0.0] + sorted(n.CB_MM), np.float32)
 five = timedelta(minutes=5)
 
 
-def api_get(path, tok, tries=4):
+def api_get(path, tok, tries=3):
     for k in range(tries):
         try:
-            r = requests.get(API + path, headers={"Authorization": f"ApiToken {tok}"}, timeout=120)
+            r = requests.get(API + path, headers={"Authorization": f"ApiToken {tok}"}, timeout=(15, 90))
             if r.status_code == 200:
                 return r.json() if r.content else None
             if r.status_code == 204:
@@ -50,7 +50,7 @@ def api_get(path, tok, tries=4):
             print("api", path, r.status_code, flush=True)
         except Exception as e:
             print("api", path, e, flush=True)
-        time.sleep(5 * (k + 1))
+        time.sleep(3 * (k + 1))
     return None
 
 
@@ -103,9 +103,12 @@ def ecmwf_series(st, d0, d1, model="ecmwf_ifs025"):
 
 def gauge_series(st, tok, d0, d1):
     """{station id: {Israel time (end of 10 min): mm}} for dates d0..d1 (inclusive)."""
+    from concurrent.futures import ThreadPoolExecutor
+    url = lambda s: f"/stations/{s['id']}/data/{s['ch']}?from={d0:%Y/%m/%d}&to={d1 + timedelta(days=1):%Y/%m/%d}"
+    with ThreadPoolExecutor(4) as ex:                   # a few at a time: a station that does not answer waits alone
+        replies = list(ex.map(lambda s: api_get(url(s), tok), st))
     out = {}
-    for k, s in enumerate(st):
-        js = api_get(f"/stations/{s['id']}/data/{s['ch']}?from={d0:%Y/%m/%d}&to={d1 + timedelta(days=1):%Y/%m/%d}", tok)
+    for k, (s, js) in enumerate(zip(st, replies)):
         ser = {}
         for rec in (js or {}).get("data", []):
             c = [c for c in rec.get("channels", []) if c.get("name") == "Rain"]
@@ -114,9 +117,7 @@ def gauge_series(st, tok, d0, d1):
             t = datetime.fromisoformat(rec["datetime"]).astimezone(IL).replace(tzinfo=None)
             ser[t] = float(c[0]["value"])
         out[s["id"]] = ser
-        time.sleep(0.2)
-        if (k + 1) % 25 == 0:
-            print(f"  gauges: {k + 1}/{len(st)} stations", flush=True)
+    print(f"  gauges: {sum(1 for v in out.values() if v)}/{len(st)} stations answered", flush=True)
     return out
 
 
