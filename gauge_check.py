@@ -110,6 +110,14 @@ def gauge_series(st, tok, d0, d1):
     url = lambda s: f"/stations/{s['id']}/data/{s['ch']}?from={d0:%Y/%m/%d}&to={d1 + timedelta(days=1):%Y/%m/%d}"
     with ThreadPoolExecutor(1) as ex:                   # one at a time: the API stops answering when asked in parallel
         replies = list(ex.map(lambda s: api_get(url(s), tok), st))
+    for rnd in range(3):                                # the API answers on and off: ask the silent ones again later
+        missing = [k for k, js in enumerate(replies) if js is None]
+        if not missing:
+            break
+        print(f"  {len(missing)} stations did not answer; again in a minute (round {rnd + 1})", flush=True)
+        time.sleep(60)
+        for k in missing:
+            replies[k] = api_get(url(st[k]), tok, tries=2)
     out = {}
     for k, (s, js) in enumerate(zip(st, replies)):
         ser = {}
