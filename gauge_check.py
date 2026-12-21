@@ -4,7 +4,8 @@ For every 10 minutes and every IMS station with a rain gauge (API: api.ims.gov.i
   now:       the raw radar (its two scans of those 10 minutes, as rainfix.window) and the IMS composite
              (radars + gauges; its image is exactly those 10 minutes), at the station;
   forecasts: from origins every ORIGIN_EVERY minutes, rain or dry at the station LEAD minutes ahead, by
-             what was is what will be (persistence), the moved radar (advection) and the learned model.
+             what was is what will be (persistence), the moved radar (advection), the learned model, and
+             ECMWF on the same 10 minutes (rain if it forecast >= GAUGE_MM in the hour that holds them).
 A station "has rain" in 10 minutes when its gauge measured >= GAUGE_MM (one tip of the bucket). The radar and
 the forecasts say rain when either of the two 5-minute frames of those 10 minutes is >= RAIN_MM (the site's rule);
 a forecast "LEAD minutes ahead" is for the 10 minutes ending then (frames at LEAD-10 and LEAD-5; the learned
@@ -33,6 +34,7 @@ IL = ZoneInfo("Asia/Jerusalem")
 API = "https://api.ims.gov.il/v1/envista"
 GAUGE_MM = 0.1                 # mm in 10 minutes: one tip of the gauge
 LEADS = (10, 20, 30, 40, 50, 60)
+METHODS = ("persistence", "advection", "learned", "ecmwf")
 ORIGIN_EVERY = 20              # minutes
 MIN_ANSWERED = 0.7             # share of the stations that must answer, else nothing is saved
 MAX_KM = 150                   # stations farther from the radar are left out (the beam is too high there)
@@ -239,7 +241,7 @@ def day_check(day, st, G, F, C, mdl, E=None, log=print):
                 if wet or pr:
                     hourly[k]["sum_g"] += g; hourly[k]["sum_x"] += x
     # forecasts
-    fc = {k: {L: np.zeros(4, int) for L in LEADS} for k in ("persistence", "advection", "learned")}
+    fc = {k: {L: np.zeros(4, int) for L in LEADS} for k in METHODS}
     origins = [t for t in (datetime.combine(day, datetime.min.time()) + timedelta(minutes=ORIGIN_EVERY * k)
                            for k in range(1440 // ORIGIN_EVERY)) if all(t - k * five in F for k in range(7))]
     xs = np.array([s["px"] for s in st]); ys = np.array([s["py"] for s in st])
@@ -268,6 +270,11 @@ def day_check(day, st, G, F, C, mdl, E=None, log=print):
                 adv = max(at(f0, pos[L - 10][0][i], pos[L - 10][1][i]), at(f0, pos[L - 5][0][i], pos[L - 5][1][i])) >= m.RAIN_MM
                 fc["persistence"][L] += cont(pers, wet)
                 fc["advection"][L] += cont(adv, wet)
+                # ECMWF on the same 10 minutes: rain if it forecast >= GAUGE_MM in the hour that holds them
+                hour_end = T if T.minute == 0 else T.replace(minute=0) + timedelta(hours=1)
+                e = (E or {}).get(s["id"], {}).get(hour_end)
+                if e is not None:
+                    fc["ecmwf"][L] += cont(e >= GAUGE_MM, wet)
                 if P is not None:
                     cxp = min(max(s["px"] / dl.DS - 0.5, 0), P[L].shape[1] - 1.001)
                     cyp = min(max(s["py"] / dl.DS - 0.5, 0), P[L].shape[0] - 1.001)
@@ -297,8 +304,8 @@ def summary(out_dir, st):
             hs = [d["hourly"][k] for d in sel if "hourly" in d]
             S["hourly"][k] = {"n": [int(v) for v in (np.sum([h["n"] for h in hs], axis=0) if hs else np.zeros(4, int))],
                               "sum_g": round(sum(h["sum_g"] for h in hs), 1), "sum_x": round(sum(h["sum_x"] for h in hs), 1)}
-        for k in ("persistence", "advection", "learned"):
-            S["forecast"][k] = {str(L): [int(v) for v in np.sum([d["forecast"][k][str(L)] for d in sel], axis=0)] if sel else [0] * 4
+        for k in METHODS:
+            S["forecast"][k] = {str(L): [int(v) for v in np.sum([d["forecast"].get(k, {}).get(str(L), [0] * 4) for d in sel], axis=0)] if sel else [0] * 4
                                 for L in LEADS}
         return S
     wet_days = [d for d in D if sum(d["now"]["raw"]["n"][:2]) + sum(d["now"]["composite"]["n"][:2]) > 0]

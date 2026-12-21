@@ -1027,6 +1027,7 @@ async function nameThePoint(p) {
 // lab mode only: the radar and the forecasts against the IMS rain gauges (gauge_check.py, daily, `gauges` branch)
 const GAUGE_URL = "https://raw.githubusercontent.com/bambiker/hafugeshem/gauges/gauges.json";
 let GAUGES = null, gaugePeriod = "all";
+const GAUGE_MM_TXT = () => (GAUGES && GAUGES.gauge_mm) || 0.1;
 async function drawGauges() {
   const el = document.getElementById("gaugelab");
   if (!LAB || !el) return;
@@ -1057,8 +1058,9 @@ async function drawGauges() {
   const L = GAUGES.leads.map(String);
   const csiF = k => L.map(l => { const n = S.forecast[k][l]; return n[0] + n[1] + n[2] ? pct(n[0], n[0] + n[1] + n[2]) : "–"; });
   h += `<div><b>התחזיות, ציון לפי דקות קדימה</b></div><table ${tbl}><tr><th ${th}></th>${L.map(l => `<th ${th}>${l}</th>`).join("")}</tr>` +
-    [["מה שהיה הוא שיהיה", "persistence"], ['הזזת המכ"ם', "advection"], ["למידת מכונה", "learned"]]
+    [["מה שהיה הוא שיהיה", "persistence"], ['הזזת המכ"ם', "advection"], ["למידת מכונה", "learned"], ["ECMWF", "ecmwf"]].filter(([, k]) => S.forecast[k])
       .map(([nm, k]) => `<tr><td>${nm}</td>${csiF(k).map(v => `<td>${v}</td>`).join("")}</tr>`).join("") + `</table>`;
+  if (S.forecast.ecmwf) h += `<span class="note">ECMWF בטבלה הזו: אותן 10 דקות ואותן תחנות כמו שאר השיטות; "גשם" אם חזה לפחות ${GAUGE_MM_TXT()} מ"מ בשעה שבה הן נמצאות.</span><br>`;
   if (S.learned_in_training_days) h += `<span class="note">⚠️ ${S.learned_in_training_days} מהימים האלה היו בנתונים שעליהם הלמידה אומנה, אז שם הציון שלה אופטימי.</span>`;
   el.innerHTML = h;
   document.getElementById("gaugeper").onclick = () => { gaugePeriod = gaugePeriod === "all" ? "week" : "all"; drawGauges(); };
