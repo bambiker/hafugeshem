@@ -418,7 +418,7 @@ function makeForecastFrames() {
 // real one), placed where the moved radar has cells, else in a cell-sized pattern that moves with the wind.
 // Checked on 40 rain events: as good as the smooth drawing within 10 km at every lead, better for moderate rain.
 // The words at the pin keep the smooth probability (more exact there); pinCells() makes the map agree with them.
-const CELL_BLOCK = 48, CELL_GAIN = 1.5, CELL_ADV = 0.6, CELL_NOISE = 0.12, CELL_MINP = 0.05;
+const CELL_BLOCK = 48, CELL_GAIN = 1.25, CELL_ADV = 0.6, CELL_NOISE = 0.12, CELL_MINP = 0.05;
 let NOISE = null;
 function cellNoise(w, h) {
   if (NOISE && NOISE.length === w * h) return NOISE;
