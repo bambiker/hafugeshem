@@ -1,13 +1,14 @@
 """Train the experimental learned nowcast (dl.py) on archived radar frames.
 
-usage: python train_dl.py [--archive DIR] [--cache DIR] [--npy DIR] [--epochs N] [--out model/dl.npz]
-  --archive  the 'archive' branch layout: YYYY/MM/DD/HHMM.png colour-level frames (Israel local time)
+usage: python train_dl.py [--archive DIR] [--cache DIR] [--npy DIR] [--passes N] [--out model/dl.npz]
+  --archive  the 'archive' branch layout: YYYY/MM/DD/HHMM.png colour-level frames (Israel local time); several
+             folders separated by commas: the first one that has a frame wins (archive-hybrid before archive)
   --cache    raw IMS PNGs (IMSRadar4GIS_YYYYmmddHHMM_0.png)
   --npy      decoded fields saved as YYYYmmddHHMM.npy
 Validation leaves one rainy period out: the network is trained without it and scored on it, against the
 plain advection forecast on the same cells. Then the final network is trained on everything.
 """
-import argparse, glob, json, os, sys, time
+import argparse, glob, json, os, sys, time, zlib
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import numpy as np
@@ -40,10 +41,12 @@ def load(args):
     clean = lambda f: np.where(declutter.speckle_mask(f), f, 0.0)
     if args.archive:
         mm = np.array([0] + LEVELS, np.float32)
-        for p in sorted(glob.glob(os.path.join(args.archive, "*", "*", "*", "*.png"))):
-            parts = p.split(os.sep)[-4:]
-            t = datetime.strptime("".join(parts[:3]) + parts[3][:4], "%Y%m%d%H%M")
-            out.put(t, clean(mm[np.asarray(Image.open(p))]))
+        for d in args.archive.split(","):
+            for p in sorted(glob.glob(os.path.join(d, "*", "*", "*", "*.png"))):
+                parts = p.split(os.sep)[-4:]
+                t = datetime.strptime("".join(parts[:3]) + parts[3][:4], "%Y%m%d%H%M")
+                if t not in out:
+                    out.put(t, clean(mm[np.asarray(Image.open(p))]))
     if args.cache:
         for p in glob.glob(os.path.join(args.cache, "IMSRadar4GIS_*_0.png")):
             t = datetime.strptime(os.path.basename(p)[13:25], "%Y%m%d%H%M")
@@ -58,7 +61,7 @@ def load(args):
 
 
 class LevelFrames(dict):
-    """{time: frame} that stores each frame as uint8 colour-scale levels (a month of frames fits in memory)
+    """{time: frame} that stores each frame as compressed colour-scale levels (months of frames fit in memory)
     and hands out mm/h float32 arrays."""
     MM = np.array([0.0] + LEVELS, np.float32)
 
@@ -66,10 +69,11 @@ class LevelFrames(dict):
         lv = np.zeros(f.shape, np.uint8)
         for i, v in enumerate(LEVELS, start=1):
             lv[f >= v] = i
-        dict.__setitem__(self, t, lv)
+        dict.__setitem__(self, t, (f.shape, zlib.compress(lv.tobytes(), 1)))
 
     def __getitem__(self, t):
-        return self.MM[dict.__getitem__(self, t)]
+        shape, z = dict.__getitem__(self, t)
+        return self.MM[np.frombuffer(zlib.decompress(z), np.uint8).reshape(shape)]
 
 
 def sample_many(U, V, cy, cx, xs, ys):
@@ -79,8 +83,12 @@ def sample_many(U, V, cy, cx, xs, ys):
     return bl(U), bl(V)
 
 
-def build_samples(frames, max_origins=300):
-    """One sample per (origin, lead): X (C,h,w), y (h,w), mask (h,w), period id (the rainy spell it belongs to)."""
+def build_samples(frames, max_origins=1800):
+    """One sample per (origin, lead): X (C,h,w), y (h,w), mask (h,w), period id (the rainy spell it belongs to).
+    Each origin gives four leads, a random one from each quarter of the hour: many different moments teach more
+    than all twelve leads of a few moments, for the same memory."""
+    from scipy import ndimage
+    rng = np.random.default_rng(0)
     times = sorted(frames)
     # a new rainy period starts after a hole in the data (>30 min) or after an hour of dry radar, so the
     # periods held out for testing are separate weather events, not neighbouring minutes of the same storm
@@ -101,7 +109,12 @@ def build_samples(frames, max_origins=300):
         origins = [origins[k] for k in np.linspace(0, len(origins) - 1, max_origins).astype(int)]
     for t0 in origins:
         hist = [t0 - k * five for k in range(6, -1, -1)]
-        targets = [L for L in dl.LEADS if t0 + timedelta(minutes=L) in frames]
+        targets = [int(rng.choice(q)) for q in np.array_split(dl.LEADS, 4)]
+        targets = [L for L in targets if t0 + timedelta(minutes=L) in frames]
+        if not targets:
+            continue
+        if len(m._PAIR) > 200000:                                           # the motion cache grows without end otherwise
+            m._PAIR.clear()
         U, V, _, (cy, cx) = m.motion_field([(h, frames[h]) for h in hist])
         wet0 = (frames[t0] >= m.RAIN_MM).astype(np.float32)
         area_at = lambda L, xs, ys: np.nan_to_num(box_mean(wet0, xs, ys, NB_R[L]), nan=0.0) >= NB_T(L)
@@ -112,16 +125,15 @@ def build_samples(frames, max_origins=300):
             fut = dl.coarse(frames[t0 + timedelta(minutes=L)])
             y = sum((fut >= t).astype(np.float32) for t in CLASS_MM)      # 0 dry, 1 rain, 2 moderate, 3 strong
             near = (X[:3].max(0) > 0.05) | (y > 0)                        # cells with rain around; skip empty sea/desert
-            from scipy import ndimage
             mask = ndimage.binary_dilation(near, iterations=6).astype(np.float32)
-            S.append((X.astype(np.float16), y.astype(np.float16), mask.astype(np.float16), period[t0], L, area[L]))
+            S.append((X.astype(np.float16), y.astype(np.float16), mask.astype(np.float16), period[t0], L, area[L], t0))
     return S
 
 
 class Net(nn.Module):
     DIL = [1, 2, 4, 8, 1]
 
-    def __init__(self, cin=None, w=16):
+    def __init__(self, cin=None, w=32):
         cin = cin or 4 + (dl.N_TERRAIN if USE_TERRAIN else 0)
         super().__init__()
         self.c = nn.ModuleList([nn.Conv2d(cin, w, 3, padding=1, dilation=1), nn.Conv2d(w, w, 3, padding=2, dilation=2),
@@ -143,28 +155,53 @@ class Net(nn.Module):
         return base + h                                                    # (batch, K, h, w) logits
 
 
-def train(samples, epochs, seed=0, heavy_weight=1.0):
-    """Batches are stacked from the sample list as needed: no second copy of the whole training set."""
-    torch.manual_seed(seed); np.random.seed(seed)
-    net = Net(); opt = torch.optim.Adam(net.parameters(), lr=3e-3, weight_decay=1e-4)
-    for ep in range(epochs):
-        perm = np.random.permutation(len(samples))
-        for k in range(0, len(samples), 8):
-            b = perm[k:k + 8]
-            xb = torch.from_numpy(np.stack([samples[i][0] for i in b]).astype(np.float32))
-            yb = torch.from_numpy(np.stack([samples[i][1] for i in b]).astype(np.float32))
-            mb = torch.from_numpy(np.stack([samples[i][2] for i in b]).astype(np.float32))
-            if np.random.rand() < 0.5:                                     # flips: the rain can come from any side
-                xb, yb, mb = xb.flip(-1), yb.flip(-1), mb.flip(-1)
-            # target: rain or not; cells with strong rain count heavy_weight times in the loss
-            wb = mb * (1 + (heavy_weight - 1) * (yb >= 2).float())
-            out = net(xb)
-            loss = (nn.functional.binary_cross_entropy_with_logits(out[:, 0], (yb > 0).float(), reduction="none") * wb).sum() / wb.sum()
-            for k in range(1, K):                                          # the intensity classes, half weight
-                loss = loss + 0.5 * (nn.functional.binary_cross_entropy_with_logits(
-                    out[:, k], (yb >= k + 1).float(), reduction="none") * mb).sum() / mb.sum()
-            opt.zero_grad(); loss.backward(); opt.step()
-        print(f"    epoch {ep + 1}/{epochs}, {mem()}", flush=True)
+CROP = 117                         # training patch (coarse cells, ~280 km): about a quarter of the map
+BATCH = 32
+FAST16 = os.path.exists("/proc/cpuinfo") and "avx512_bf16" in open("/proc/cpuinfo").read()    # else 16-bit is slower
+
+
+def patch(sample, rng):
+    """A random patch around a random cell that has rain near it, so no time is spent on empty sea and desert."""
+    X, y, mask = sample[:3]
+    h, w = y.shape
+    r, q = np.nonzero(mask[::8, ::8])
+    k = rng.integers(len(r)) if len(r) else 0
+    cr, cq = (r[k] * 8, q[k] * 8) if len(r) else (h // 2, w // 2)
+    a = int(np.clip(cr - rng.integers(CROP), 0, h - CROP)); b = int(np.clip(cq - rng.integers(CROP), 0, w - CROP))
+    sl = (slice(a, a + CROP), slice(b, b + CROP))
+    return X[(slice(None),) + sl], y[sl], mask[sl]
+
+
+def train(samples, passes, seed=0, heavy_weight=1.0):
+    """passes: amount of training, in whole maps (four patches = one map). The learning rate rises for a tenth of
+    the way and then falls to zero. No mirror images: here rain comes from the sea side, and mirrored maps
+    (with mirrored ground) teach weather that does not happen; without them the held-out scores are higher."""
+    torch.manual_seed(seed); rng = np.random.default_rng(seed)
+    net = Net().to(memory_format=torch.channels_last)
+    lr0 = 3e-3
+    opt = torch.optim.AdamW(net.parameters(), lr=lr0, weight_decay=1e-4)
+    steps = max(1, passes * 4 // BATCH)
+    order, t1 = [], time.time()
+    for step in range(steps):
+        u = step / steps
+        for g in opt.param_groups:
+            g["lr"] = max(1e-5, lr0 * (u / 0.1 if u < 0.1 else 0.5 * (1 + np.cos(np.pi * (u - 0.1) / 0.9))))
+        while len(order) < BATCH:
+            order += list(rng.permutation(len(samples)))
+        parts = [patch(samples[order.pop()], rng) for _ in range(BATCH)]
+        xb, yb, mb = (torch.from_numpy(np.stack([p[i] for p in parts]).astype(np.float32)) for i in range(3))
+        # target: rain or not; cells with strong rain count heavy_weight times in the loss
+        wb = mb * (1 + (heavy_weight - 1) * (yb >= 2).float())
+        with torch.autocast("cpu", torch.bfloat16, enabled=FAST16):
+            out = net(xb.to(memory_format=torch.channels_last))
+        out = out.float()
+        bce = lambda k: nn.functional.binary_cross_entropy_with_logits(out[:, k], (yb >= k + 1).float(), reduction="none")
+        loss = (bce(0) * wb).sum() / wb.sum().clamp(min=1)
+        for cls in range(1, K):                                            # the intensity classes, half weight
+            loss = loss + 0.5 * (bce(cls) * mb).sum() / mb.sum().clamp(min=1)
+        opt.zero_grad(); loss.backward(); opt.step()
+        if step + 1 == min(20, steps) or (step + 1) % 1000 == 0:
+            print(f"    step {step + 1}/{steps}, {(time.time() - t1) / (step + 1):.2f} s a step, {mem()}", flush=True)
     return net
 
 
@@ -221,8 +258,8 @@ def mem():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--archive"); ap.add_argument("--cache"); ap.add_argument("--npy")
-    ap.add_argument("--epochs", type=int, default=25); ap.add_argument("--max-origins", type=int, default=450)
-    ap.add_argument("--cv-epochs", type=int, default=10); ap.add_argument("--heavy-weight", type=float, default=1.0)
+    ap.add_argument("--passes", type=int, default=36000, help="amount of training, in whole maps"); ap.add_argument("--max-origins", type=int, default=1800)
+    ap.add_argument("--no-validation", action="store_true"); ap.add_argument("--heavy-weight", type=float, default=3.0)
     ap.add_argument("--out", default=dl.MODEL_PATH)
     ap.add_argument("--terrain", action="store_true", help="also give the network the ground the rain crosses")
     args = ap.parse_args()
@@ -238,12 +275,12 @@ def main():
         sys.exit("no samples: need runs of at least 7 consecutive frames plus later frames")
     adv_thr = ADV_THR
     report, ireport = {}, {}
-    # validation: the rainy periods are split into up to 4 groups of neighbouring periods (about the same number of
+    # validation: the rainy periods are split into up to 3 groups of neighbouring periods (about the same number of
     # samples each); the network is trained without one group and scored on it, for each group in turn. Scores are
     # pooled hits / misses / false alarms on the coarse grid cells, the same cells for the network and advection.
     folds = []
-    if len(periods) >= 2 and args.cv_epochs > 0:      # --cv-epochs 0: only the final model, no validation
-        k_folds = min(4, len(periods))
+    if len(periods) >= 2 and not args.no_validation:
+        k_folds = min(3, len(periods))
         per_p = {p: sum(1 for s_ in S if s_[3] == p) for p in periods}
         cum, total = 0, sum(per_p.values())
         fold_of = {}
@@ -251,6 +288,7 @@ def main():
             fold_of[p] = min(k_folds - 1, int(k_folds * cum / total)); cum += per_p[p]
         folds = [[p for p in periods if fold_of[p] == f] for f in range(k_folds)]
         folds = [f for f in folds if f]
+    held_rain, held_cls = {L: 0 for L in dl.LEADS}, {L: 0 for L in dl.LEADS}     # counts on held-out periods, all folds
     if folds:
         # learned, advection (moved radar only), area method, and the site's main forecast
         # (moved radar up to SHORT_LEAD minutes, area method beyond)
@@ -259,11 +297,12 @@ def main():
         for f, held in enumerate(folds):
             tr = [s_ for s_ in S if s_[3] not in held]; te = [s_ for s_ in S if s_[3] in held]
             t1 = time.time()
-            net = train(tr, args.cv_epochs, heavy_weight=args.heavy_weight)
+            net = train(tr, args.passes, heavy_weight=args.heavy_weight)
             sc_tr, sc_te = score(net, tr), score(net, te)
             ic_tr, ic_te = score_classes(net, tr), score_classes(net, te)
             for L in dl.LEADS:
                 if not sc_te[L].sum(): continue
+                held_rain[L] = held_rain[L] + sc_te[L]; held_cls[L] = held_cls[L] + ic_te[L]
                 rows[L][0] += sc_te[L][best_thr(sc_tr, L)]          # threshold chosen on the training part
                 for k in range(1, K):
                     irows[L][k, 0] += ic_te[L][k][int(np.argmax(pooled_csi(ic_tr[L][k])))]
@@ -294,12 +333,20 @@ def main():
             if irows[L].sum():
                 ireport[L] = [[round(csi_(irows[L][k, 0]), 1), round(csi_(irows[L][k, 1]), 1)] for k in range(1, K)]
                 print(f"{L:4d}   " + "   ".join(f"{a:5.1f} vs {b:5.1f}" for a, b in ireport[L]))
-    net = train(S, args.epochs, heavy_weight=args.heavy_weight)
-    sc = score(net, S)
-    thr = [float(CAND[best_thr(sc, L)]) for L in dl.LEADS]
-    ic = score_classes(net, S)
-    thr_k = [[float(CAND[int(np.argmax(pooled_csi(ic[L][k])))]) if ic[L][k].sum() else 0.5 for L in dl.LEADS]
-             for k in range(K)]
+    # never let a bad training replace the model on the site: it has to beat the moved radar on held-out rain
+    worse = [L for L, r in report.items() if r[0] <= r[1]]
+    if worse:
+        sys.exit(f"the learned forecast is not better than the moved radar at leads {worse}: nothing saved")
+    net = train(S, args.passes, heavy_weight=args.heavy_weight)
+    # thresholds: from the forecasts for periods the network had not seen, when there are any; on its own training
+    # data the network is surer of itself than it is on new rain
+    if any(np.sum(v) for v in held_rain.values()):
+        sc, ic = held_rain, held_cls
+    else:
+        sc, ic = score(net, S), score_classes(net, S)
+    pick = lambda c: float(CAND[int(np.argmax(pooled_csi(c)))]) if np.sum(c) else 0.5
+    thr = [pick(sc[L]) for L in dl.LEADS]
+    thr_k = [[pick(ic[L][k]) if np.sum(ic[L]) else 0.5 for L in dl.LEADS] for k in range(K)]
     thr_k[0] = thr
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     arrs = {}
@@ -308,7 +355,7 @@ def main():
     info = json.dumps({"frames": n_frames, "samples": len(S), "periods": len(periods),
                        "from": t_from.strftime("%Y-%m-%d %H:%M"), "to": t_to.strftime("%Y-%m-%d %H:%M"),
                        "trained": datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M"), "validation": report,
-                       "folds": len(folds), "heavy_weight": args.heavy_weight, "terrain": USE_TERRAIN,
+                       "folds": len(folds), "passes": args.passes, "origins": len({(s_[3], s_[6]) for s_ in S}), "heavy_weight": args.heavy_weight, "terrain": USE_TERRAIN,
                        "validation_columns": ["learned", "advection", "main", "strong learned", "strong advection", "strong main"],
                        "classes_mm": CLASS_MM, "intensity_validation": ireport})
     np.savez(args.out, dil=np.array(Net.DIL), leads=np.array(dl.LEADS), thr=np.array(thr), info=info,

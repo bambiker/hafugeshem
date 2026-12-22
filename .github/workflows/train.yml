@@ -6,16 +6,13 @@ on:
     inputs:
       heavy_weight:
         description: "How much more cells with strong rain (>= 2 mm/h) count in training (1 = like the rest)"
-        default: "1"
+        default: "3"
       terrain:
         description: "Also give the network the ground the rain crosses (height, ridges, sea)"
         type: boolean
-        default: false
-      archive_branch:
-        description: "Which radar archive to learn from (archive-hybrid = redone with the higher angles)"
-        default: "archive"
+        default: true
       validate:
-        description: "Also test on rain periods left out (about half the run time)"
+        description: "Also test on rain periods left out (most of the run time)"
         type: boolean
         default: true
       push:
@@ -27,7 +24,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: train-${{ inputs.heavy_weight || '1' }}-${{ inputs.terrain || false }}-${{ inputs.validate }}-${{ inputs.archive_branch || 'archive' }}
+  group: train
   cancel-in-progress: false
 jobs:
   train:
@@ -39,25 +36,35 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt && pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - name: Get the radar archive
-        run: git clone --quiet --depth 1 --branch "${{ inputs.archive_branch || 'archive' }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" archivedir
+      # archive-hybrid: the frames up to 17/12/2026 redone with the higher radar angles, as the site shows now;
+      # archive: what the live build saves. Where both have a frame, the redone one is used.
+      - name: Get the radar archives
+        run: |
+          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git clone --quiet --depth 1 --branch archive-hybrid "$url" arch_hybrid
+          git clone --quiet --depth 1 --branch archive "$url" arch_live
       - name: Anything new since the last training?
         id: new
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
           import glob, json, os, numpy as np
-          last = max(("".join(p.split(os.sep)[-4:])[:-4] for p in glob.glob("archivedir/*/*/*/*.png")), default="")
+          last = max(("".join(p.split(os.sep)[-4:])[:-4] for p in glob.glob("arch_live/*/*/*/*.png")), default="")
           try: to = json.loads(str(np.load("model/dl.npz")["info"]))["to"].replace("-", "").replace(" ", "").replace(":", "")
           except Exception: to = ""
           print("train=" + ("true" if last > to else "false"))
           PY
       # the weekly run skips weeks without new rain (and the whole summer); a manual run always trains
       - if: steps.new.outputs.train == 'true' || github.event_name == 'workflow_dispatch'
-        run: python train_dl.py --archive archivedir --epochs 20 --cv-epochs ${{ (github.event_name != 'workflow_dispatch' || inputs.validate) && '10' || '0' }} --heavy-weight "${{ inputs.heavy_weight || '1' }}" ${{ inputs.terrain && '--terrain' || '' }}
+        # a scheduled run has no inputs: it uses the same settings as the defaults above
+        run: >-
+          python train_dl.py --archive arch_hybrid,arch_live --passes 30000
+          --heavy-weight "${{ inputs.heavy_weight || '3' }}"
+          ${{ (github.event_name != 'workflow_dispatch' || inputs.terrain) && '--terrain' || '' }}
+          ${{ (github.event_name == 'workflow_dispatch' && !inputs.validate) && '--no-validation' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: model-weight-${{ inputs.heavy_weight || '1' }}${{ inputs.terrain && '-terrain' || '' }}-${{ inputs.archive_branch || 'archive' }}
+          name: model-weight-${{ inputs.heavy_weight || '3' }}
           path: model/dl.npz
           retention-days: 14
       - name: Commit the new weights
