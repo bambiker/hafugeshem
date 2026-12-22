@@ -71,6 +71,9 @@ def main():
     ap.add_argument("--files"); ap.add_argument("--archive-in"); ap.add_argument("--archive"); ap.add_argument("--stats")
     ap.add_argument("--before", help="score only days before this one (default: first day of the live record)")
     ap.add_argument("--no-ecmwf", action="store_true", help="skip the ECMWF comparison (Open-Meteo archive)")
+    ap.add_argument("--fold-models", help="folder of train_dl.py --save-folds: score the learned forecast too, each moment "
+                                          "with the network that was not trained on it")
+    ap.add_argument("--learned-from", default="2026-12-14", help="with --fold-models: first day to score it")
     ap.add_argument("--days", help="score only these days (comma separated); other days in the files are kept")
     args = ap.parse_args()
     src = sources(args)
@@ -86,7 +89,7 @@ def main():
     wet = {}
     for k, t in enumerate(times):
         try:
-            wet[t] = (F.get(t)[1] >= m.RAIN_MM).mean() > WET_FRAC
+            wet[t] = (F.get(t)[1] >= m.SOLID_MM).mean() > WET_FRAC
         except Exception as e:
             print("unreadable", t, e); src.pop(t)
         if k % 500 == 0:
@@ -115,6 +118,14 @@ def main():
     first_live = args.before or min(live_days or ["9999"])
     print("scoring days before", first_live)
     verify.DL.ok = False                                     # trained on these days: no fair score
+    folds = []                                               # [(sorted held-out times, network)]
+    for p in sorted(glob.glob(os.path.join(args.fold_models, "fold*.npz"))) if args.fold_models else []:
+        mdl = verify.dl.Model(p)
+        folds.append(([datetime.strptime(s, "%Y-%m-%d %H:%M") for s in json.loads(mdl.info)["held_out"]], mdl))
+    def unseen(t):
+        """The network trained without the rainy period around t (its held-out moments are the nearest), or none."""
+        gap, _, mdl = min((min(abs(t - h) for h in held), i, mdl) for i, (held, mdl) in enumerate(folds))
+        return mdl if gap <= timedelta(hours=2) else None
     # origins: frames before the live record whose next hour or last half hour has rain, in runs of 18
     # days of the live record are scored too, into overlap-YYYY-MM.json (not read by the site), to check that
     # the replay gives the same numbers as the live build did
@@ -142,6 +153,9 @@ def main():
         allf = [(t, F.get(t)[1]) for t in span if t in src]
         if len(allf) < 8:
             continue
+        learned = unseen(group[0]) if folds and group[0].strftime("%Y-%m-%d") >= args.learned_from else None
+        if folds:
+            verify.DL = learned or type("Off", (), {"ok": False})()
         res = verify.verify_each(allf, snaps, only=set(group))
         for t0, c in res.items():
             if not c["complete"]:
@@ -151,7 +165,7 @@ def main():
             if c.get("has_nwp"):
                 e["nwp_forecasts"] = e.get("nwp_forecasts", 0) + 1
             for key in verify.KEYS:
-                if key in ("dl", "g_dl"):
+                if key in ("dl", "g_dl") and learned is None:
                     continue
                 e.setdefault(key, verify.zero())
                 for i in range(len(verify.LEADS)):

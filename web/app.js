@@ -416,9 +416,9 @@ function makeForecastFrames() {
 // The map draws the learned forecast as rain cells, like a real radar, not as smooth areas: in each ~29 km block
 // it keeps as much rain as the model expects (sum of its probabilities x CELL_GAIN, so the wet area matches the
 // real one), placed where the moved radar has cells, else in a cell-sized pattern that moves with the wind.
-// Checked on 40 rain events: as good as the smooth drawing within 10 km at every lead, better for moderate rain.
+// Checked on 40 rain events: as good as the smooth drawing within 10 km at every lead, better for moderate rain (gains set again on 24 events for each new model).
 // The words at the pin keep the smooth probability (more exact there); pinCells() makes the map agree with them.
-const CELL_BLOCK = 48, CELL_GAIN = 1.25, CELL_ADV = 0.6, CELL_NOISE = 0.12, CELL_MINP = 0.05;
+const CELL_BLOCK = 48, CELL_GAIN = [1, 1.2, 1.2], CELL_ADV = 0.6, CELL_NOISE = 0.12, CELL_MINP = [0.15, 0.05, 0.05];   // per class
 let NOISE = null;
 function cellNoise(w, h) {
   if (NOISE && NOISE.length === w * h) return NOISE;
@@ -454,7 +454,7 @@ function cellFrame(lv, nz, m) {
         pf[y * w + x] = (top + (bot - top) * ay) / 255;
       }
     }
-    const thr = B[c];
+    const thr = c ? levelOf(B[c]) : 1;            // the map stores amounts rounded down to a level: compare levels
     for (let by = 0; by < h; by += CELL_BLOCK) for (let bx = 0; bx < w; bx += CELL_BLOCK) {
       const y1 = Math.min(h, by + CELL_BLOCK), x1 = Math.min(w, bx + CELL_BLOCK);
       let sum = 0, cnt = 0, q = 0;
@@ -462,12 +462,12 @@ function cellFrame(lv, nz, m) {
       for (let y = by; y < y1; y++) for (let x = bx; x < x1; x++, q++) {
         const i = y * w + x, p = pf[i];
         sum += p;
-        if (!allowed[i] || p < CELL_MINP) { sc[q] = -Infinity; continue; }
-        const v = p + (lvmm(i) >= thr ? CELL_ADV : 0) + CELL_NOISE * nz[i];
+        if (!allowed[i] || p < CELL_MINP[c]) { sc[q] = -Infinity; continue; }
+        const v = p + (mm[i] >= thr ? CELL_ADV : 0) + CELL_NOISE * nz[i];
         sc[q] = v; cnt++;
         hist[Math.min(BINS - 1, Math.max(0, ((v - LO) / (HI - LO) * BINS) | 0))]++;
       }
-      let want = Math.min(cnt, Math.round(sum * CELL_GAIN));
+      let want = Math.min(cnt, Math.round(sum * CELL_GAIN[c]));
       if (!want) continue;
       let cut = BINS - 1, got = hist[cut];      // the score above which the block's wanted number of pixels lie
       while (got < want && cut > 0) got += hist[--cut];

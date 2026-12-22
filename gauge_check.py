@@ -9,7 +9,7 @@ For every 10 minutes and every IMS station with a rain gauge (API: api.ims.gov.i
 A station "has rain" in 10 minutes when its gauge measured >= GAUGE_MM (one tip of the bucket). The radar and
 the forecasts say rain when either of the two 5-minute frames of those 10 minutes is >= RAIN_MM (the site's rule);
 a forecast "LEAD minutes ahead" is for the 10 minutes ending then (frames at LEAD-10 and LEAD-5; the learned
-model has no lead 0, so at 10 minutes it uses its 5-minute answer).
+model has no lead 0, so for 10 minutes ahead it is the radar now or its 5-minute answer).
   hourly:    ECMWF (Open-Meteo's archive of its forecasts, rain in the hour before each hour) at each station,
              with the raw radar, the composite and the gauge summed over the same hour (rain: >= GAUGE_MM).
 Results: one JSON per Israel date in OUT/days, and OUT/gauges.json with the totals the page shows.
@@ -158,7 +158,7 @@ class Frames:
 def at(f, x, y):
     """3x3 mean around a site pixel (~1.8 km)."""
     xi, yi = int(round(x)), int(round(y))
-    return float(f[max(0, yi - 1):yi + 2, max(0, xi - 1):xi + 2].mean())
+    return round(float(f[max(0, yi - 1):yi + 2, max(0, xi - 1):xi + 2].mean()), 4)
 
 
 class Composites:
@@ -287,7 +287,7 @@ def day_check(day, st, G, F, C, mdl, E=None, log=print):
                     cxp = min(max(s["px"] / dl.DS - 0.5, 0), P[L].shape[1] - 1.001)
                     cyp = min(max(s["py"] / dl.DS - 0.5, 0), P[L].shape[0] - 1.001)
                     pl = max(ndimage.map_coordinates(P[LL], [[cyp], [cxp]], order=1)[0] for LL in (L - 10, L - 5) if LL in P)
-                    lr = pl >= mdl.thr[L - 5]
+                    lr = pl >= mdl.thr[L - 5] or (L == 10 and pers)      # the first of the two scans is now: the radar itself, as on the site
                     fc["learned"][L] += cont(lr, wet)
     return {"date": f"{day:%Y-%m-%d}", "stations": len(st), "gauge_values": used, "origins": len(origins),
             "now": {k: {"n": v["n"].tolist(), "sum_g": round(v["sum_g"], 2), "sum_x": round(v["sum_x"], 2)} for k, v in now.items()},

@@ -11,7 +11,9 @@ MIN_RAIN_FRAC = 0.04         # a tile needs some echoes to give a motion
 FALLBACK_FRACS = (MIN_RAIN_FRAC, 0.015, 0.005)   # less and less, when almost nothing is measured
 FALLBACK_MIN_TILES = 3
 MAX_PX_PER_MIN = 3.0         # ~110 km/h: anything faster is a bad match
-RAIN_MM = 0.2
+RAIN_MM = 0.1                # "it rains" (raw radar mm/h). The raw scan shows about a fifth of the real rain, so 0.2 missed
+                             # everything under ~1 mm/h; 0.1 catches 70% of the gauges' rain instead of 57% (Dec 2026)
+SOLID_MM = 0.2               # a clear echo: for measuring motion and telling rainy hours from faint noise
 
 PLACES = {"תל אביב": (32.0853, 34.7818), "חיפה": (32.794, 34.990), "ירושלים": (31.778, 35.235),
           "באר שבע": (31.252, 34.791), "טבריה": (32.79, 35.53), "אשדוד": (31.80, 34.65),
@@ -74,7 +76,7 @@ def _motion_field(fields, passes, min_frac):
                 key = (t1, t2, y0, x0, min_frac)
                 if key not in _PAIR:
                     A, B = a[y0:y0 + TILE, x0:x0 + TILE], b[y0:y0 + TILE, x0:x0 + TILE]
-                    if (A >= RAIN_MM).mean() < min_frac or (B >= RAIN_MM).mean() < min_frac:
+                    if (A >= SOLID_MM).mean() < min_frac or (B >= SOLID_MM).mean() < min_frac:
                         _PAIR[key] = None
                     else:
                         dx, dy = shift_est_moving(A, B)

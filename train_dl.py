@@ -94,7 +94,7 @@ def build_samples(frames, max_origins=1800):
     # periods held out for testing are separate weather events, not neighbouring minutes of the same storm
     period, pid, prev, dry_since = {}, 0, None, None
     for t in times:
-        wet = (frames[t] >= m.RAIN_MM).mean() > 0.001
+        wet = (frames[t] >= m.SOLID_MM).mean() > 0.001
         if prev is not None and (t - prev > timedelta(minutes=30)
                                  or (wet and dry_since is not None and t - dry_since >= timedelta(hours=1))):
             pid += 1
@@ -104,7 +104,7 @@ def build_samples(frames, max_origins=1800):
     five = timedelta(minutes=5)
     origins = [t0 for t0 in times if all(t0 - k * five in frames for k in range(7))
                and any(t0 + timedelta(minutes=L) in frames for L in dl.LEADS)
-               and (frames[t0] >= m.RAIN_MM).mean() > 0.001]                 # skip dry frames: nothing to learn
+               and (frames[t0] >= m.SOLID_MM).mean() > 0.001]                 # skip dry frames: nothing to learn
     if len(origins) > max_origins:                                          # keep memory and time bounded
         origins = [origins[k] for k in np.linspace(0, len(origins) - 1, max_origins).astype(int)]
     for t0 in origins:
@@ -255,12 +255,25 @@ def mem():
         return ""
 
 
+def save(net, path, thr, thr_k, info):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    arrs = {}
+    for k, c in enumerate(net.c):
+        arrs[f"w{k}"] = c.weight.detach().numpy().astype(np.float32); arrs[f"b{k}"] = c.bias.detach().numpy().astype(np.float32)
+    if thr_k is not None:
+        arrs["thr_k"] = np.array(thr_k)
+    np.savez(path, dil=np.array(Net.DIL), leads=np.array(dl.LEADS), thr=np.array(thr), info=info,
+             scale=np.float32(net.scale.item()), adv_thr=np.float32(ADV_THR), adv_thrs=np.array(ADV_THRS, np.float32),
+             classes_mm=np.array(CLASS_MM), **arrs)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--archive"); ap.add_argument("--cache"); ap.add_argument("--npy")
     ap.add_argument("--passes", type=int, default=36000, help="amount of training, in whole maps"); ap.add_argument("--max-origins", type=int, default=1800)
     ap.add_argument("--no-validation", action="store_true"); ap.add_argument("--heavy-weight", type=float, default=3.0)
     ap.add_argument("--out", default=dl.MODEL_PATH)
+    ap.add_argument("--save-folds", help="folder: also keep each validation network, with the dates it was not trained on")
     ap.add_argument("--terrain", action="store_true", help="also give the network the ground the rain crosses")
     args = ap.parse_args()
     global USE_TERRAIN
@@ -299,6 +312,10 @@ def main():
             t1 = time.time()
             net = train(tr, args.passes, heavy_weight=args.heavy_weight)
             sc_tr, sc_te = score(net, tr), score(net, te)
+            if args.save_folds:
+                os.makedirs(args.save_folds, exist_ok=True)
+                save(net, os.path.join(args.save_folds, f"fold{f + 1}.npz"), [float(CAND[best_thr(sc_tr, L)]) for L in dl.LEADS], None,
+                     json.dumps({"held_out": sorted({f"{s_[6]:%Y-%m-%d %H:%M}" for s_ in te})}))
             ic_tr, ic_te = score_classes(net, tr), score_classes(net, te)
             for L in dl.LEADS:
                 if not sc_te[L].sum(): continue
@@ -348,19 +365,13 @@ def main():
     thr = [pick(sc[L]) for L in dl.LEADS]
     thr_k = [[pick(ic[L][k]) if np.sum(ic[L]) else 0.5 for L in dl.LEADS] for k in range(K)]
     thr_k[0] = thr
-    os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    arrs = {}
-    for k, c in enumerate(net.c):
-        arrs[f"w{k}"] = c.weight.detach().numpy().astype(np.float32); arrs[f"b{k}"] = c.bias.detach().numpy().astype(np.float32)
     info = json.dumps({"frames": n_frames, "samples": len(S), "periods": len(periods),
                        "from": t_from.strftime("%Y-%m-%d %H:%M"), "to": t_to.strftime("%Y-%m-%d %H:%M"),
                        "trained": datetime.now(ZoneInfo("Asia/Jerusalem")).strftime("%Y-%m-%d %H:%M"), "validation": report,
                        "folds": len(folds), "passes": args.passes, "origins": len({(s_[3], s_[6]) for s_ in S}), "heavy_weight": args.heavy_weight, "terrain": USE_TERRAIN,
                        "validation_columns": ["learned", "advection", "main", "strong learned", "strong advection", "strong main"],
-                       "classes_mm": CLASS_MM, "intensity_validation": ireport})
-    np.savez(args.out, dil=np.array(Net.DIL), leads=np.array(dl.LEADS), thr=np.array(thr), info=info,
-             scale=np.float32(net.scale.item()), adv_thr=np.float32(ADV_THR), adv_thrs=np.array(ADV_THRS, np.float32),
-             thr_k=np.array(thr_k), classes_mm=np.array(CLASS_MM), **arrs)
+                       "rain_mm": m.RAIN_MM, "classes_mm": CLASS_MM, "intensity_validation": ireport})
+    save(net, args.out, thr, thr_k, info)
     print("saved", args.out, "thresholds", thr)
     # check that the numpy forward pass gives the same numbers as PyTorch
     mdl = dl.Model(args.out)

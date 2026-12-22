@@ -18,7 +18,8 @@ LEADS = list(range(5, 61, 5))
 # g_adv/g_per/g_nwp: the same plus ECMWF, on the 0.25° ECMWF grid, so the three are compared on the same points.
 KEYS = ["adv", "per", "dec", "g_adv", "g_per", "g_nwp", "g_dec", "gro", "g_gro", "nb", "g_nb", "smo", "g_smo", "dl", "g_dl"]   # dec: experimental small-cell decay
 zero = lambda: [[0, 0, 0] for _ in LEADS]
-RAW_SINCE = "2026-12-14"     # first whole day the live build read the raw files of the IMS data site
+REPLAY_BEFORE = "2026-12-23"  # days before this are read from the replay (backfill.py) when it has them: they were
+                              # scored live on another radar image (to 14/12) or with the old rain limit (0.2, to 22/12)
 
 
 # ---------------- verification helpers ----------------
@@ -40,7 +41,7 @@ def box_mean(f, xs, ys, r=2):
     c = np.pad(f, 1).cumsum(0).cumsum(1)    # integral image
     x0, x1, y0, y1 = xi[inside] - r, xi[inside] + r + 1, yi[inside] - r, yi[inside] + r + 1
     res[inside] = (c[y1, x1] - c[y0, x1] - c[y1, x0] + c[y0, x0]) / (2 * r + 1) ** 2
-    return res
+    return np.round(res, 4)                 # a box full of 0.1 is 0.1, not 0.0999999
 
 
 # area method: rain if the share of wet pixels within NB_R(lead) of the trajectory origin passes NB_T(lead)
@@ -193,14 +194,14 @@ def load_stats(d):
     for p in sorted(glob.glob(os.path.join(d, "????-??.json"))):
         with open(p) as fh:
             days.update(json.load(fh)["days"])
-    # days scored afterwards from the IMS data site's raw files (backfill.py). Until RAW_SINCE the live build read
-    # the ims.gov.il image, a smoother product that scores a few points higher; so for those days the replay on the
-    # raw files replaces the live record, and the whole record is on the source the site uses now.
+    # days scored afterwards from the IMS data site's raw files (backfill.py). For the days before
+    # REPLAY_BEFORE the replay replaces the live record, so the whole record is on the radar source, the angles and
+    # the rain limit the site uses now.
     for p in sorted(glob.glob(os.path.join(d, "backfill", "????-??.json")) +
                     glob.glob(os.path.join(d, "backfill", "overlap-????-??.json"))):
         with open(p) as fh:
             for day, v in json.load(fh)["days"].items():
-                if day < RAW_SINCE:
+                if day < REPLAY_BEFORE:
                     days[day] = v
                 else:
                     days.setdefault(day, v)

@@ -209,7 +209,7 @@ if radar_active:
     # spell is saved with the hour or so of radar before and after it. Dry days add nothing.
     arch = os.environ.get("ARCHIVE_DIR")
     if arch:
-        wet = any((f >= m.RAIN_MM).mean() > ARCHIVE_WET_FRAC for _, f in allf)
+        wet = any((f >= m.SOLID_MM).mean() > ARCHIVE_WET_FRAC for _, f in allf)
         added = 0
         for t, f in (raw if wet else []):
             fp = os.path.join(arch, f"{t:%Y/%m/%d}", f"{t:%H%M}.png")
@@ -289,7 +289,9 @@ if radar_active:
         "size": [w, h],
         "levels_mm": mm_levels,
         "colors": {str(mm): c for mm, c in n.CBAR},
-        "rain_mm": m.RAIN_MM,
+        # the page's limit, in the map's units: corrected amounts are several times the raw ones, and 0.2 there does
+        # as well against the gauges as 0.1 on the raw radar
+        "rain_mm": 0.2 if fix else m.RAIN_MM,
         "learned_model": json.loads(DL.info) if DL.ok and DL.info else None,
         "motion": {
             "tile": m.TILE, "stride": m.STRIDE,

@@ -38,7 +38,8 @@ def terrain():
 
 def coarse(f):
     h, w = f.shape
-    return f[: h // DS * DS, : w // DS * DS].reshape(h // DS, DS, w // DS, DS).mean((1, 3))
+    c = f[: h // DS * DS, : w // DS * DS].reshape(h // DS, DS, w // DS, DS).mean((1, 3))
+    return np.round(c, 4)        # so that a cell full of 0.1 is 0.1 and not 0.0999999
 
 
 def to_db(mm):
