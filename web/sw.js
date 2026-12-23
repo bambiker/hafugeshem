@@ -1,6 +1,6 @@
 // Network first, so the radar data is always the newest available; the cache is only a fallback offline.
-const CACHE = "hafugeshem-v60";
-const SHELL = ["./", "index.html", "app.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const CACHE = "hafugeshem-v61";
+const SHELL = ["./", "index.html", "app.js", "leaflet/leaflet.js", "leaflet/leaflet.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
