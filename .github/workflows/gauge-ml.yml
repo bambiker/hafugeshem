@@ -1,0 +1,29 @@
+# Study: correct rain amounts by learning from the gauges (gauge_ml.py). Prints totals only.
+name: Gauge-learned amounts (study)
+on:
+  workflow_dispatch:
+    inputs:
+      from: { default: "2026-11-17" }
+      to: { default: "2026-12-17" }
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMS_API_TOKEN: ${{ secrets.IMS_API_TOKEN }}
+      D0: ${{ inputs.from }}
+      D1: ${{ inputs.to }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt requests scikit-learn
+      - run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}"
+          git clone --quiet --depth 1 --branch archive "$url" arch_live
+          git clone --quiet --depth 1 --branch archive-hybrid "$url" arch_hybrid
+          mkdir zips && gh release download composite -R "${{ github.repository }}" -p "composite-*.zip" -D zips
+          python gauge_ml.py --archive arch_live --archive arch_hybrid --composites zips --from "$D0" --to "$D1"
