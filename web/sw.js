@@ -1,5 +1,5 @@
 // Network first, so the radar data is always the newest available; the cache is only a fallback offline.
-const CACHE = "hafugeshem-v66";
+const CACHE = "hafugeshem-v67";
 const SHELL = ["./", "index.html", "app.js", "leaflet/leaflet.js", "leaflet/leaflet.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {
