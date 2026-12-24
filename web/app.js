@@ -962,8 +962,7 @@ window.addEventListener("resize", () => META && drawVerification());
 
 // ---- share the app on WhatsApp ----
 (() => {
-  // ?s=N: WhatsApp keeps the preview of a link it has seen; raise N when share.jpg changes
-  const URL_ = "https://bambiker.github.io/hafugeshem/?s=2";
+  const URL_ = "https://bambiker.github.io/hafugeshem/";
   const a = document.getElementById("whatsapp");
   const text = () => {
     const v = window.lastSentence;
