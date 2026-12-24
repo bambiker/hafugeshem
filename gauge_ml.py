@@ -149,7 +149,13 @@ if __name__ == "__main__":
             if (t.hour * 6 + t.minute // 10 - 1) % STEP: continue
             for s in ST: G[s["id"]][t] = np.floor(C.mm10(t, s["crow"], s["ccol"]) * rg.gamma(4, .25) * 10 + .3) / 10
     else:
-        tok = os.environ["IMS_API_TOKEN"].strip(); ST = gc.stations(tok); G = gc.gauge_series(ST, tok, d0, d1)
+        tok = os.environ["IMS_API_TOKEN"].strip()
+        for tr in range(8):                        # the API answers on and off
+            ST = gc.stations(tok)
+            if ST: break
+            print("  no station list; again in 3 minutes", flush=True); time.sleep(180)
+        if not ST: raise SystemExit("the gauge API does not answer")
+        G = gc.gauge_series(ST, tok, d0, d1)
         if sum(1 for v in G.values() if v) < gc.MIN_ANSWERED * len(ST): raise SystemExit("too few stations answered")
     t1 = time.time()
     with Pool(min(4, os.cpu_count() or 1)) as p: D = np.concatenate(p.map(day, days, chunksize=1))
