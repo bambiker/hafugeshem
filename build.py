@@ -273,6 +273,10 @@ if radar_active:
         frames.append({"time": t.strftime(TFMT), "file": "data/" + name})   # Israel local time
 
     snaps = nwp.update(stats_dir, now_il)
+    try:
+        meta["outlook"] = nwp.outlook(stats_dir, now_il)     # the next rain by ECMWF, for when the radar is dry
+    except Exception as e:                                   # an extra: never stops the build
+        print("outlook failed:", e)
     per_origin = verify_each(allf, snaps)
     origins = sorted(per_origin)
     meta["verification"] = summarise([per_origin[t] for t in origins],

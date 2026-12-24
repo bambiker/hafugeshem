@@ -210,6 +210,40 @@ function spellPeak(future, i) {
   return peak;
 }
 
+// no rain coming on the radar: when ECMWF expects the next rain at this place (nwp.py outlook), or that it has none
+function nextRain(p, now) {
+  const o = META.outlook; if (!o || !o.hours) return null;
+  const near = (a, v) => { let b = 0; a.forEach((x, i) => { if (Math.abs(x - v) < Math.abs(a[b] - v)) b = i; }); return b; };
+  const i = near(o.lats, p.lat), j = near(o.lons, p.lon);
+  if (Math.abs(o.lats[i] - p.lat) > 0.3 || Math.abs(o.lons[j] - p.lon) > 0.3) return null;   // outside its grid
+  const h = o.hours[i * o.lons.length + j]; if (!h) return null;
+  const k = h[0] ?? h[1];
+  if (k === null) return { none: true };
+  return { t: parseLocal(o.t0) + k * 60, drizzle: h[0] === null, soon: parseLocal(o.t0) + k * 60 - now < 180 };
+}
+function dayPart(t, now) {   // "היום בערב", "מחר בבוקר", "יום ראשון בלילה"
+  const d = new Date(t * 60000), h = d.getUTCHours(), days = Math.floor(t / 1440) - Math.floor(now / 1440);
+  const part = h < 5 ? "לפנות בוקר" : h < 11 ? "בבוקר" : h < 16 ? "בצהריים" : h < 18 ? "אחה\"צ" : h < 21 ? "בערב" : "בלילה";
+  if (days <= 0) return h >= 21 ? "הלילה" : "היום " + part;
+  if (days === 1) return "מחר " + part;
+  return "יום " + ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"][d.getUTCDay()] + " " + part;
+}
+function dryVerdict(now, p) {
+  const base = { state: "dry", label: "☀️ יבש עכשיו" }, n = nextRain(p, now);
+  if (!n) return { ...base, big: "שקט באופק", detail: "לא רואים גשם בשעה וחצי הקרובות. אפשר לצאת בראש שקט 😎",
+                   sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
+  if (n.none) return { ...base, big: "אין גשם באופק", detail: "לא רואים גשם במכ\"ם, וגם לפי ECMWF לא צפוי גשם בימים הקרובים 😎",
+                       sentence: "יבש, ולא צפוי גשם בימים הקרובים" };
+  const what = n.drizzle ? "טפטוף" : "גשם", clear = "בשעה וחצי הקרובות לא רואים גשם במכ\"ם. ";
+  if (n.soon) return { ...base, label: `🌤️ יבש עכשיו · ייתכן ${what} בהמשך`, big: "אולי בשעות הקרובות",
+                       detail: clear + `לפי ECMWF ייתכן ${what} אחרי זה, אז כדאי להציץ פה שוב ☂️`,
+                       sentence: `יבש בשעה וחצי הקרובות. לפי ECMWF ייתכן ${what} אחרי זה` };
+  const when = dayPart(n.t, now), at = when.replace(/^יום/, "ביום");
+  return { ...base, label: `☀️ יבש עכשיו · ה${what} הבא`, big: when,
+           detail: clear + `לפי ECMWF ה${what} הבא יתחיל ${at}` + (n.t - now < 1440 ? `, בערך ב־${hhmm(n.t)}` : "") + " 😎",
+           sentence: `יבש עכשיו. לפי ECMWF ה${what} הבא צפוי ${at}` };
+}
+
 function verdict(fc, now) {
   const wet = p => p.rain;
   const future = fc.filter(p => p.t >= now - 2);
@@ -241,8 +275,7 @@ function verdict(fc, now) {
   let near = false;
   if (next) { near = true; const i0 = future.indexOf(next);
     for (let j = i0; j < future.length && future[j].rain && future[j].t - next.t <= 20; j++) if (future[j].onPin) near = false; }
-  if (!next) return { state: "dry", label: "☀️ יבש עכשיו", big: "שקט באופק", detail: "לא רואים גשם בשעה וחצי הקרובות. אפשר לצאת בראש שקט 😎",
-                      sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
+  if (!next) return dryVerdict(now, point);
   if (near) return { state: "dry", label: "🌤️ יבש עכשיו · ייתכן גשם באזור", big: minsText(inMin(next)),
            detail: `בערך ב־${hhmm(next.t)} יהיה גשם בסביבה, לא בטוח שבדיוק אצלכם. ` + (inMin(next) >= 15
              ? `יש לכם לפחות ${inMin(next)} דק' יבשות 🏃` : "ליציאה קצרה – עדיף למהר ☂️"),
@@ -793,15 +826,15 @@ const LAB = (() => {
   } catch (e) { return false; }
 })();
 
-// which lines of the accuracy chart are shown; experiments start hidden. Remembered on this device.
-const DEFAULT_LINES = ["adv", "per", "ecm"];
-const SHOWN = new Set((() => { try { return JSON.parse(localStorage.getItem("lines")) || DEFAULT_LINES; } catch (e) { return DEFAULT_LINES; } })());
+// which lines of the accuracy chart are shown (a tap on the legend hides one). Remembered on this device.
+const DEFAULT_LINES = ["adv", "area", "per", "ecm"];
+const SHOWN = new Set((() => { try { return JSON.parse(localStorage.getItem("lines4")) || DEFAULT_LINES; } catch (e) { return DEFAULT_LINES; } })());
 document.addEventListener("click", e => {
   const t = e.target.closest(".legend .tog"); if (!t) return;
   const k = t.dataset.line;
   SHOWN.has(k) ? SHOWN.delete(k) : SHOWN.add(k);
   track("toggle_line", { line: k, shown: SHOWN.has(k) });
-  try { localStorage.setItem("lines", JSON.stringify([...SHOWN])); } catch (e2) {}
+  try { localStorage.setItem("lines4", JSON.stringify([...SHOWN])); } catch (e2) {}
   drawVerification();
 });
 
@@ -829,7 +862,7 @@ function drawVerification() {
   const ecmMode = !!V && (pick("g_ecmwf") || []).filter(v => v !== null).length >= 8;
   document.getElementById("ecmlegend").hidden = !ecmMode;
   // "הפוגשם" is the forecast the site gives: the area method (since 14/12). The plain moved radar it replaced is
-  // kept as a hidden line for comparison (toggle key "area", for the old "ניסוי: לפי השטח" toggle)
+  // kept as a line for comparison (toggle key "area")
   // the main forecast: the moved radar up to SHORT_LEAD minutes, the area method beyond
   const advOnly = pick(ecmMode ? "g_advection" : "advection"), areaM = pick(ecmMode ? "g_area" : "area");
   const leadsV = (V && V.leads) || [];
@@ -840,16 +873,8 @@ function drawVerification() {
   if (lrnMain.some(v => v !== null)) adv = lrnMain.map((v, i) => v ?? oldMain[i]);
   const per = pick(ecmMode ? "g_persistence" : "persistence");
   const ecm = ecmMode ? pick("g_ecmwf") : [];
-  const dec = pick(ecmMode ? "g_decay" : "decay") || [];
-  document.getElementById("declegend").hidden = !dec.some(v => v !== null);
-  const gro = pick(ecmMode ? "g_growth" : "growth") || [];
-  document.getElementById("grolegend").hidden = !gro.some(v => v !== null);
-  const area = pick(ecmMode ? "g_advection" : "advection") || [], smo = pick(ecmMode ? "g_smooth" : "smooth") || [];
+  const area = advOnly;                       // the plain moved radar
   document.getElementById("arealegend").hidden = !area.some(v => v !== null);
-  document.getElementById("smolegend").hidden = !smo.some(v => v !== null);
-  const lrn = pick(ecmMode ? "g_learned" : "learned") || [];
-  // lab: the dashed line is now the method before (moved radar, then the area method), for comparison
-  document.getElementById("dllegend").hidden = !oldMain.some(v => v !== null);
   if (!V || !adv.some(v => v !== null)) {
     info.textContent = verPeriod === "recent" ? "בשעתיים האחרונות כמעט לא ירד גשם, אז אין על מה להיבחן 🌤️"
       : "עוד אין מספיק תחזיות שנבדקו בתקופה הזו. אנחנו אוספים נתונים בכל יום גשום ⏳";
@@ -879,17 +904,12 @@ function drawVerification() {
   const on = k => SHOWN.has(k), none = [];
   // for the tooltip: every line that is drawn, with its values per lead
   VCHART = { L, xv, W, series: [["adv", adv, "#2563eb"], ["per", per, "#94a3b8"], ["ecm", ecmMode ? ecm : none, "#e8710a"],
-    ["dec", dec, "#6941c6"], ["gro", gro, "#0e9384"], ["smo", smo, "#a15c07"], ["area", area, "#dd2590"],
-    ["dl", oldMain, "#65a30d"]].filter(([k, arr]) => on(k) && arr.some(v => v !== null)) };
+    ["area", area, "#0e9384"]].filter(([k, arr]) => on(k) && arr.some(v => v !== null)) };
   if (verTipI != null) showVerTip(verTipI);
   document.querySelectorAll(".legend .tog").forEach(el => el.classList.toggle("off", !on(el.dataset.line)));
   line(on("per") ? per : none, "#94a3b8", 2);
   if (ecmMode && on("ecm")) line(ecm, "#e8710a", 2.5);
-  line(on("dec") ? dec : none, "#6941c6", 2, [6, 4]);
-  line(on("gro") ? gro : none, "#0e9384", 2.5, [1.5, 4]);
-  line(on("smo") ? smo : none, "#a15c07", 2, [10, 3, 2, 3]);
-  line(on("area") ? area : none, "#dd2590", 2.5, [12, 5]);
-  line(on("dl") ? oldMain : none, "#65a30d", 2.5, [8, 4]);
+  line(on("area") ? area : none, "#0e9384", 2);
   if (on("adv")) line(adv, "#2563eb", 2.5);
   g.font = "600 11px Rubik, system-ui";
   [0, 2, 5, L.length - 1].filter(i => i < L.length).forEach(i => {

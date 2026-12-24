@@ -39,11 +39,11 @@ def history(start_date, end_date, model="ecmwf_ifs025"):
             "fetched_il": "2000-01-01T00:00:00"}
 
 
-def _fetch(model):
+def _fetch(model, period=None):
     q = {"latitude": ",".join(f"{la:.2f}" for la, _ in POINTS),
          "longitude": ",".join(f"{lo:.2f}" for _, lo in POINTS),
          "hourly": "precipitation", "models": model, "timezone": "Asia/Jerusalem",
-         "past_hours": 3, "forecast_hours": 4}
+         **(period or {"past_hours": 3, "forecast_hours": 4})}
     url = "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(q)
     req = urllib.request.Request(url, headers={"User-Agent": "hafugeshem-nowcast"})
     data = json.loads(urllib.request.urlopen(req, timeout=40).read())
@@ -79,6 +79,55 @@ def update(stats_dir, now_il):
             err = e
     print("nwp: fetch failed:", err)
     return snaps
+
+
+OUTLOOK_EVERY = timedelta(hours=3)                # ECMWF has four runs a day
+OUTLOOK_MAX_AGE = timedelta(hours=24)             # an older one is not shown
+OUTLOOK_DAYS = 7
+RAIN_H, RAIN_6H = 0.1, 0.5                        # rain starts: an hour with 0.1 mm and 0.5 mm within 6 hours.
+#   17/11-18/12/2026 against the radar: 83% of such starts had radar rain within 6 hours, about on time (median 1 h
+#   early); without the 6-hour rule 80%; with 0.3 mm/h 92%, but it named the start about 4 hours late
+
+
+def outlook(stats_dir, now_il):
+    """For the page, when the radar has no rain coming: ECMWF rain of the next days per grid point, as the hours
+    (from `t0`) in which rain starts: [rain, or null; any drizzle, or null], after the radar forecast's end."""
+    path = os.path.join(stats_dir, "outlook.json") if stats_dir else None
+    try:
+        o = json.load(open(path)) if path and os.path.exists(path) else None
+    except ValueError:
+        o = None
+    age = lambda: now_il - datetime.strptime(o["fetched_il"], TFMT)
+    if not o or age() >= OUTLOOK_EVERY:
+        for model in MODELS:
+            try:
+                s = _fetch(model, {"forecast_days": OUTLOOK_DAYS})
+                o = {"fetched_il": now_il.strftime(TFMT), **s}
+                if path:
+                    with open(path, "w") as fh:
+                        json.dump(o, fh, separators=(",", ":"))
+                print(f"outlook: fetched {model}")
+                break
+            except Exception as e:
+                print(f"outlook: {model} failed:", e)
+    if not o or age() > OUTLOOK_MAX_AGE:
+        return None
+    # the amount at time T fell in the hour before it
+    starts = [datetime.strptime(t, "%Y-%m-%dT%H:%M") - timedelta(hours=1) for t in o["times"]]
+    first = next((i for i, t in enumerate(starts) if t + timedelta(hours=1) > now_il + timedelta(minutes=90)), None)
+    if first is None or len(starts) - first < 48:
+        return None
+    hours = []
+    for row in o["precip"]:
+        if any(v is None for v in row[first:first + 48]):
+            hours.append(None)                                # no answer for this point
+            continue
+        p = [v or 0 for v in row]
+        wet = [i for i in range(first, len(p)) if p[i] >= RAIN_H - 1e-6]
+        rain = next((i for i in wet if sum(p[i:i + 6]) >= RAIN_6H - 1e-6), None)
+        hours.append([None if rain is None else rain - first, wet[0] - first if wet else None])
+    return {"t0": starts[first].strftime(TFMT), "until": starts[-1].strftime(TFMT), "lats": LATS, "lons": LONS,
+            "hours": hours}
 
 
 def rain_at(snaps, origin, target, thr):
