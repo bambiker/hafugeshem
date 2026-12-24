@@ -219,7 +219,8 @@ function nextRain(p, now) {
   const h = o.hours[i * o.lons.length + j]; if (!h) return null;
   const k = h[0] ?? h[1];
   if (k === null) return { none: true };
-  return { t: parseLocal(o.t0) + k * 60, drizzle: h[0] === null, soon: parseLocal(o.t0) + k * 60 - now < 180 };
+  // a drizzle (at least 6 hours) before the rain itself is mentioned too
+  return { t: parseLocal(o.t0) + k * 60, before: h[0] !== null && h[1] !== null && h[0] - h[1] >= 6 ? parseLocal(o.t0) + h[1] * 60 : null, drizzle: h[0] === null, soon: parseLocal(o.t0) + k * 60 - now < 180 };
 }
 function dayPart(t, now) {   // "היום בערב", "מחר בבוקר", "יום ראשון בלילה"
   const d = new Date(t * 60000), h = d.getUTCHours(), days = Math.floor(t / 1440) - Math.floor(now / 1440);
@@ -240,7 +241,8 @@ function dryVerdict(now, p) {
                        sentence: `יבש בשעה וחצי הקרובות. לפי ECMWF ייתכן ${what} אחרי זה` };
   const when = dayPart(n.t, now), at = when.replace(/^יום/, "ביום");
   return { ...base, label: `☀️ יבש עכשיו · ה${what} הבא`, big: when,
-           detail: clear + `לפי ECMWF ה${what} הבא יתחיל ${at}` + (n.t - now < 1440 ? `, בערך ב־${hhmm(n.t)}` : "") + " 😎",
+           detail: clear + `לפי ECMWF ה${what} הבא יתחיל ${at}` + (n.t - now < 1440 ? `, בערך ב־${hhmm(n.t)}` : "") +
+             (n.before === null ? " 😎" : `. ייתכן טפטוף קל כבר ${dayPart(n.before, now).replace(/^יום/, "ביום")} ☂️`),
            sentence: `יבש עכשיו. לפי ECMWF ה${what} הבא צפוי ${at}` };
 }
 
