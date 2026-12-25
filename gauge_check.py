@@ -44,7 +44,8 @@ HEAVY_MM = 0.5                 # mm in 10 minutes = 3 mm/h
 MM_EDGES = np.geomspace(.02, 60, 49)            # bins of the heavy-rain histograms: amounts, and chances (learned)
 P_EDGES = np.linspace(.01, .97, 49)
 METHODS = ("persistence", "advection", "learned", "ecmwf")
-MAX_WAIT_MIN = 60             # give up on the gauge API after this
+MAX_WAIT_MIN = 60              # give up on the gauge API after this
+MIN_STATIONS = 50              # about 79 are expected
 ORIGIN_EVERY = 20              # minutes
 MIN_ANSWERED = 0.7             # share of the stations that must answer, else nothing is saved
 MAX_KM = 150                   # stations farther from the radar are left out (the beam is too high there)
@@ -79,8 +80,13 @@ def api_get(path, tok, tries=3):
 
 
 def stations(tok):
-    out = []
-    for s in api_get("/stations", tok) or []:
+    out, reply, t_end = [], None, time.time() + 60 * MAX_WAIT_MIN
+    while not (reply := api_get("/stations", tok)):
+        if time.time() > t_end:
+            break
+        print("  no station list; again in 3 minutes", flush=True)
+        time.sleep(180)
+    for s in reply or []:
         loc = s.get("location") or {}
         if not s.get("active") or loc.get("latitude") is None:
             continue
@@ -96,6 +102,8 @@ def stations(tok):
         col = int((x + cc.HALF) // cc.RES); row = int((cc.HALF - y) // cc.RES)
         out.append({"id": s["stationId"], "name": s["name"], "ch": ch[0], "lat": lat, "lon": lon, "km": round(km, 1),
                     "px": float(px), "py": float(py), "crow": row, "ccol": col})
+    if len(out) < MIN_STATIONS:              # an empty list must never count as "all of them answered"
+        raise SystemExit(f"only {len(out)} stations in the list: nothing saved, try again later")
     return out
 
 
