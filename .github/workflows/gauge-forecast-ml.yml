@@ -5,8 +5,9 @@ on:
     inputs:
       from: { default: "2026-11-17" }
       to: { default: "2026-12-17" }
+      mode: { default: "study", description: "study / train (fit and save on the calibration branch) / frozen (judge the saved one on new days)" }
 permissions:
-  contents: read
+  contents: write
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -17,6 +18,7 @@ jobs:
       OPENBLAS_NUM_THREADS: 1
       D0: ${{ inputs.from }}
       D1: ${{ inputs.to }}
+      MODE: ${{ inputs.mode }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,4 +28,16 @@ jobs:
           url="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}"
           git clone --quiet --depth 1 --branch archive "$url" arch_live
           git clone --quiet --depth 1 --branch archive-hybrid "$url" arch_hybrid
-          python gauge_forecast_ml.py --archive arch_live --archive arch_hybrid --from "$D0" --to "$D1"
+          run="python gauge_forecast_ml.py --archive arch_live --archive arch_hybrid --from $D0 --to $D1"
+          case "$MODE" in
+            study) $run ;;
+            frozen)
+              git clone --quiet --depth 1 --branch calibration "$url" cal
+              $run --frozen cal/calib.npz ;;
+            train)
+              $run --train calib.npz
+              mkdir cal && cp calib.npz cal/ && cd cal && git init --quiet -b calibration
+              git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git fetch --quiet "$url" calibration && git reset --quiet --soft FETCH_HEAD || true
+              git add calib.npz && git commit --quiet -m "Gauge calibration of the forecast, fitted on $D0..$D1" && git push --quiet "$url" calibration ;;
+          esac

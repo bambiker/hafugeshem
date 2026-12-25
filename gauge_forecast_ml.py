@@ -6,6 +6,9 @@ a small model fitted to the gauges on top (the calibration: strength, surroundin
 twice: against the gauges, and against the raw radar that came later, as in the site's own accuracy chart.
 Every day is forecast by a network that was not trained on it (model/folds), and every calibration is judged on days
 and stations it was not fitted on. Prints totals only.
+--train FILE: fit the calibration on all the days, for every 10 minutes ahead, and save it (calib.py), with its result
+by distance, height and strength on days and stations it was not fitted on.
+--frozen FILE: judge a saved calibration and the site's network (model/dl.npz) on days neither has seen.
   python gauge_forecast_ml.py --archive DIR [--archive DIR2] --from 2026-11-17 --to 2026-12-17"""
 import argparse, glob, json, os, time
 from datetime import date, datetime, timedelta
@@ -57,12 +60,74 @@ def day(d):
     return np.concatenate(rows) if rows else np.zeros((0, len(NAMES)), np.float32)
 
 
-def fit(X, Y, tr, te, cols, loss):
+def model(loss, cols):
     from sklearn.ensemble import HistGradientBoostingRegressor as R, HistGradientBoostingClassifier as K
-    ix = [I[c] for c in cols]; kw = dict(learning_rate=.05, max_iter=200, max_leaf_nodes=12, min_samples_leaf=150, l2_regularization=5, random_state=0)
-    kw["monotonic_cst"] = [1 if c in ("m1", "m2", "p1", "p2", "q2") else 0 for c in cols]
-    if loss == "rain": return K(**kw).fit(X[tr][:, ix], Y[tr] >= WET).predict_proba(X[te][:, ix])[:, 1]
-    return R(loss="poisson", **kw).fit(X[tr][:, ix], Y[tr]).predict(X[te][:, ix])
+    kw = dict(learning_rate=.05, max_iter=200, max_leaf_nodes=12, min_samples_leaf=150, l2_regularization=5, random_state=0,
+              monotonic_cst=[1 if c in ("m1", "m2", "p1", "p2", "q2") else 0 for c in cols])
+    return K(**kw) if loss == "rain" else R(loss="poisson", **kw)
+
+
+COLS = NET + MOVED + ["km", "height"]
+
+
+def cases(D, L):
+    X = D[(D[:, I["lead"]] == L) & ~np.isnan(D[:, I["gauge"]])]
+    X = X[(X[:, I["m15"]] > 0) | (X[:, I["p2"]] > .02) | (X[:, I["gauge"]] > 0) | (X[:, I["radar"]] > 0)]
+    site = np.maximum(X[:, I["p1"]], X[:, I["p2"]]) >= X[:, I["thr"]]
+    return X, X[:, I["gauge"]] >= WET, site
+
+
+def compare(L, X, wet, site, cal, mm):
+    """One lead: the site's forecast against the calibrated one, all together and by group."""
+    g = X[:, I["gauge"]].astype(float); radar = X[:, I["radar"]] >= .1 - 1e-6; now = np.maximum(X[:, I["m1"]], X[:, I["m2"]])
+    ln = lambda s_, k: f"{100 * (s_[k] & wet[k]).sum() / max(1, wet[k].sum()):5.1f} {100 * (s_[k] & ~wet[k]).sum() / max(1, s_[k].sum()):5.1f} {sc(s_[k], wet[k]):5.1f}"
+    al = np.ones(len(X), bool)
+    print(f"\n{L} MINUTES AHEAD: {len(X)} cases, gauge wet {wet.sum()}; amount shown / measured x{mm.sum() / max(.1, g.sum()):.2f}; vs radar: site {sc(site, radar):.1f}, calibrated {sc(cal, radar):.1f}\n"
+          f"{'caught false score':26s} {'site now':>18s}   {'calibrated':>18s}   wet cases\n{'all':26s} {ln(site, al):>18s}   {ln(cal, al):>18s}")
+    km, h = X[:, I["km"]], X[:, I["height"]]
+    G_ = [(f"{a}-{b} km", (km >= a) & (km < b)) for a, b in ((0, 60), (60, 100), (100, 151))] + [(f"{a}-{b} m high", (h >= a) & (h < b)) for a, b in ((-500, 200), (200, 500), (500, 2000))]
+    G_ += [(f"radar brings {a}-{b} mm/h", (now >= a) & (now < b)) for a, b in ((0, .1), (.1, .5), (.5, 2), (2, 999))]
+    for d in np.unique(X[:, I["day"]]) if len(np.unique(X[:, I["day"]])) <= 8 else []: G_.append((date.fromordinal(int(d)).isoformat(), X[:, I["day"]] == d))
+    for nm, k in G_:
+        if wet[k].sum() >= 30: print(f"{nm:26s} {ln(site, k):>18s}   {ln(cal, k):>18s}   {wet[k].sum()}")
+
+
+def train(D, path):
+    import calib
+    out = {}; ix = [I[c] for c in COLS]
+    for L in LEADS:
+        X, wet, site = cases(D, L); g = X[:, I["gauge"]].astype(float); dy = X[:, I["day"]]; days = np.unique(dy)
+        w = np.array([wet[dy == d].sum() for d in days]); cum = (np.cumsum(w) - w / 2) / max(1, w.sum())
+        db = np.array([min(4, int(c * 5)) for c in cum])[np.searchsorted(days, dy)]; sg = X[:, I["station"]].astype(int) % GROUPS
+        p, a = np.zeros(len(X)), np.zeros(len(X))
+        for b in range(5):
+            for q in range(GROUPS):
+                tr, te = (db != b) & (sg != q), (db == b) & (sg == q)
+                if te.any(): p[te] = fit(X, g, tr, te, COLS, "rain"); a[te] = fit(X, g, tr, te, COLS, "mm")
+        say = np.zeros(len(X), bool)                        # the limit for each block of days comes from the other blocks
+        for b in range(5): say[db == b] = p[db == b] >= best(p[db != b], wet[db != b])
+        compare(L, X, wet, site, say, a)
+        k, e = model("rain", COLS).fit(X[:, ix], wet), model("mm", COLS).fit(X[:, ix], g)
+        out[L] = {"rain": calib.pack(k), "mm": calib.pack(e), "limit": float(best(p, wet))}
+        d1 = np.abs(calib.run(out[L]["rain"], X[:, ix], True) - k.predict_proba(X[:, ix])[:, 1]).max(); d2 = np.abs(calib.run(out[L]["mm"], X[:, ix], False) - e.predict(X[:, ix])).max()
+        print(f"limit {out[L]['limit']:.3f}; numpy against scikit-learn: {d1:.1e} {d2:.1e}", flush=True)
+    ds = np.unique(D[:, I["day"]]); f_ = lambda v: date.fromordinal(int(v)).isoformat()
+    calib.save(path, out, {"cols": COLS, "from": f_(ds[0]), "to": f_(ds[-1]), "made": f"{datetime.utcnow():%Y-%m-%d %H:%M} UTC"}); print("saved", os.path.getsize(path), "bytes")
+
+
+def frozen(D, path):
+    import calib
+    c = calib.Calib(path); print("calibration", {k: c.info[k] for k in ("from", "to", "made")})
+    for L in LEADS:
+        X, wet, site = cases(D, L)
+        if wet.sum() < 30: print(f"\n{L} minutes: too little rain ({wet.sum()} wet)"); continue
+        Z = X[:, [I[k] for k in c.cols]]; compare(L, X, wet, site, c.chance(L, Z) >= c.limit[L], c.amount(L, Z))
+
+
+def fit(X, Y, tr, te, cols, loss):
+    ix = [I[c] for c in cols]
+    if loss == "rain": return model(loss, cols).fit(X[tr][:, ix], Y[tr] >= WET).predict_proba(X[te][:, ix])[:, 1]
+    return model(loss, cols).fit(X[tr][:, ix], Y[tr]).predict(X[te][:, ix])
 
 
 def sc(say, wet): return 100 * (say & wet).sum() / max(1, (say | wet).sum())
@@ -104,11 +169,14 @@ def study(D):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--archive", action="append"); ap.add_argument("--from", dest="d0"); ap.add_argument("--to", dest="d1")
-    ap.add_argument("--origin", type=int, default=ORIGIN); ap.add_argument("--fake", action="store_true", help="test without the gauge API"); a = ap.parse_args()
+    ap.add_argument("--train"); ap.add_argument("--frozen"); ap.add_argument("--origin", type=int, default=ORIGIN); ap.add_argument("--fake", action="store_true", help="test without the gauge API"); a = ap.parse_args()
+    if a.train or a.frozen:
+        LEADS = (10, 20, 30, 40, 50, 60); QS = sorted({q for L in LEADS for q in (L - 10, L - 5) if q})
     ORIGIN = a.origin; d0, d1 = date.fromisoformat(a.d0), date.fromisoformat(a.d1); here = os.path.dirname(os.path.abspath(__file__))
     F = gc.Frames(a.archive); TERR = np.load(os.path.join(here, "model", "terrain.npz"))["height"]; FOLDS = []
     for p in sorted(glob.glob(os.path.join(here, "model", "folds", "fold*.npz"))):
         mdl = dl.Model(p); FOLDS.append(([datetime.strptime(s, "%Y-%m-%d %H:%M") for s in json.loads(mdl.info)["held_out"]], mdl))
+    if a.frozen: FOLDS = [([datetime(2000, 1, 1)], dl.Model())]           # the site's own network
     days = [d0 + timedelta(days=k) for k in range((d1 - d0).days + 1)]; days = [d for d in days if any(t.date() == d for t in F.path)]
     if a.fake:
         rg = np.random.default_rng(0); ST = [{"id": i, "px": rg.uniform(380, 560), "py": rg.uniform(300, 640), "km": rg.uniform(5, 140)} for i in range(60)]; G = {i: {} for i in range(60)}
@@ -127,4 +195,4 @@ if __name__ == "__main__":
         if sum(1 for v in G.values() if v) < gc.MIN_ANSWERED * len(ST): raise SystemExit("too few stations answered")
     t1 = time.time()
     with Pool(min(4, os.cpu_count() or 1)) as p: D = np.concatenate(p.map(day, days, chunksize=1))
-    print(f"table {D.shape} ({time.time() - t1:.0f}s)", flush=True); study(D)
+    print(f"table {D.shape} ({time.time() - t1:.0f}s)", flush=True); train(D, a.train) if a.train else frozen(D, a.frozen) if a.frozen else study(D)
