@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 340
     env:
       GH_TOKEN: ${{ github.token }}
+      OPENBLAS_NUM_THREADS: 1
       IMS_API_TOKEN: ${{ secrets.IMS_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4

@@ -12,12 +12,18 @@ a forecast "LEAD minutes ahead" is for the 10 minutes ending then (frames at LEA
 model has no lead 0, so for 10 minutes ahead it is the radar now or its 5-minute answer).
   hourly:    ECMWF (Open-Meteo's archive of its forecasts, rain in the hour before each hour) at each station,
              with the raw radar, the composite and the gauge summed over the same hour (rain: >= GAUGE_MM).
+  heavy:     the same for heavy rain only (gauge >= HEAVY_MM in 10 minutes). Every source has its own scale (the raw
+             radar shows about a fifth of the rain), so each one's limit is set where it says "heavy" as often as the
+             gauges do; the day files keep histograms of its values, and summary() sets the limits over all the days.
+Days the site's network was trained on are forecast by a network that was not (model/folds), so the learned score is
+of days it had not seen.
 Results: one JSON per Israel date in OUT/days, and OUT/gauges.json with the totals the page shows.
 
   python gauge_check.py --archive DIR [--archive DIR2 ...] --composites ZIPDIR --out DIR [--days 2 | --from YYYY-MM-DD]
 """
 import argparse, glob, io, json, os, sys, time, zipfile
 from datetime import datetime, timedelta, date
+from multiprocessing import Pool
 from zoneinfo import ZoneInfo
 import numpy as np
 import requests
@@ -34,6 +40,9 @@ IL = ZoneInfo("Asia/Jerusalem")
 API = "https://api.ims.gov.il/v1/envista"
 GAUGE_MM = 0.1                 # mm in 10 minutes: one tip of the gauge
 LEADS = (10, 20, 30, 40, 50, 60)
+HEAVY_MM = 0.5                 # mm in 10 minutes = 3 mm/h
+MM_EDGES = np.geomspace(.02, 60, 49)            # bins of the heavy-rain histograms: amounts, and chances (learned)
+P_EDGES = np.linspace(.01, .97, 49)
 METHODS = ("persistence", "advection", "learned", "ecmwf")
 ORIGIN_EVERY = 20              # minutes
 MIN_ANSWERED = 0.7             # share of the stations that must answer, else nothing is saved
@@ -192,7 +201,26 @@ def cont(pred, obs):
     return np.array([pred and obs, (not pred) and obs, pred and not obs, (not pred) and not obs], int)
 
 
-def day_check(day, st, G, F, C, mdl, E=None, log=print):
+class Networks:
+    """The site's network, and for the days it was trained on the validation network that was not."""
+    def __init__(self, folder="model"):
+        self.live, self.folds = dl.Model(), []
+        for p in sorted(glob.glob(os.path.join(folder, "folds", "fold*.npz"))):
+            x = dl.Model(p)
+            self.folds.append((np.array([datetime.strptime(v, "%Y-%m-%d %H:%M") for v in json.loads(x.info)["held_out"]]), x))
+        self.unseen_to = max((h.max() for h, _ in self.folds), default=datetime.min)
+
+    def at(self, t):
+        return min(self.folds, key=lambda f: abs(f[0] - t).min())[1] if t <= self.unseen_to else self.live
+
+
+def add_heavy(h, v, g, edges):
+    h[0 if g >= HEAVY_MM - 1e-6 else 1][np.searchsorted(edges, v, side="right")] += 1
+
+
+def day_check(day, st, G, F, C, nets, E=None, log=print):
+    hv = lambda: np.zeros((2, 50), int)          # [heavy at the gauge, not heavy] x bins of the source's value
+    heavy = {"now": {k: hv() for k in ("raw", "composite")}, "forecast": {k: {L: hv() for L in LEADS} for k in METHODS}}
     t_first = datetime.combine(day, datetime.min.time()) + timedelta(minutes=10)
     ends = [t_first + timedelta(minutes=10 * k) for k in range(144)]
     now = {"raw": {"n": np.zeros(4, int), "sum_g": 0.0, "sum_x": 0.0},
@@ -213,13 +241,13 @@ def day_check(day, st, G, F, C, mdl, E=None, log=print):
             wet = g >= GAUGE_MM
             if has_raw:
                 ra, rb = at(F[a], s["px"], s["py"]), at(F[b], s["px"], s["py"])
-                pr = max(ra, rb) >= m.RAIN_MM
+                pr = max(ra, rb) >= m.RAIN_MM; add_heavy(heavy["now"]["raw"], (ra + rb) / 2, g, MM_EDGES)
                 now["raw"]["n"] += cont(pr, wet); per_station[s["id"]] += cont(pr, wet)
                 if wet or pr:
                     now["raw"]["sum_g"] += g; now["raw"]["sum_x"] += (ra + rb) / 2 / 6
             if has_comp:
                 c10 = C.mm10(T, s["crow"], s["ccol"])
-                pc = c10 >= cc.RAIN / 6
+                pc = c10 >= cc.RAIN / 6; add_heavy(heavy["now"]["composite"], c10 * 6, g, MM_EDGES)
                 now["composite"]["n"] += cont(pc, wet)
                 if wet or pc:
                     now["composite"]["sum_g"] += g; now["composite"]["sum_x"] += c10
@@ -261,11 +289,12 @@ def day_check(day, st, G, F, C, mdl, E=None, log=print):
         for minute in range(1, max(LEADS) - 4):
             vx, vy = sample_many(U, V, cy, cx, bx, by); bx, by = bx - vx, by - vy
             pos[minute] = (bx.copy(), by.copy())
-        P = None
+        P = P2 = None; mdl = nets.at(t0); hf = heavy["forecast"]
         if mdl is not None and mdl.ok:
             feats = dl.features({lag: F[t0 - timedelta(minutes=lag)] for lag in dl.LAGS}, U, V, cy, cx, sample_many,
                                 use_terrain=mdl.terrain)
-            P = {L: mdl.probs(feats[L])[0] for L in feats}
+            pr_ = {L: mdl.probs(feats[L]) for L in feats}
+            P, P2 = {L: v[0] for L, v in pr_.items()}, {L: v[1] for L, v in pr_.items()}
         f0 = F[t0]
         for L in LEADS:
             T = t0 + timedelta(minutes=L)                # the 10 minutes ending L minutes ahead: scans at L-10 and L-5
@@ -275,18 +304,22 @@ def day_check(day, st, G, F, C, mdl, E=None, log=print):
                     continue
                 wet = g >= GAUGE_MM
                 pers = at(f0, s["px"], s["py"]) >= m.RAIN_MM
-                adv = max(at(f0, pos[L - 10][0][i], pos[L - 10][1][i]), at(f0, pos[L - 5][0][i], pos[L - 5][1][i])) >= m.RAIN_MM
+                a1, a2 = at(f0, pos[L - 10][0][i], pos[L - 10][1][i]), at(f0, pos[L - 5][0][i], pos[L - 5][1][i])
+                adv = max(a1, a2) >= m.RAIN_MM
+                add_heavy(hf["persistence"][L], at(f0, s["px"], s["py"]), g, MM_EDGES)
+                add_heavy(hf["advection"][L], (a1 + a2) / 2, g, MM_EDGES)
                 fc["persistence"][L] += cont(pers, wet)
                 fc["advection"][L] += cont(adv, wet)
                 # ECMWF on the same 10 minutes: rain if it forecast >= GAUGE_MM in the hour that holds them
                 hour_end = T if T.minute == 0 else T.replace(minute=0) + timedelta(hours=1)
                 e = (E or {}).get(s["id"], {}).get(hour_end)
                 if e is not None:
-                    fc["ecmwf"][L] += cont(e >= GAUGE_MM, wet)
+                    fc["ecmwf"][L] += cont(e >= GAUGE_MM, wet); add_heavy(hf["ecmwf"][L], e, g, MM_EDGES)
                 if P is not None:
                     cxp = min(max(s["px"] / dl.DS - 0.5, 0), P[L].shape[1] - 1.001)
                     cyp = min(max(s["py"] / dl.DS - 0.5, 0), P[L].shape[0] - 1.001)
-                    pl = max(ndimage.map_coordinates(P[LL], [[cyp], [cxp]], order=1)[0] for LL in (L - 10, L - 5) if LL in P)
+                    here = lambda Q: [ndimage.map_coordinates(Q[LL], [[cyp], [cxp]], order=1)[0] for LL in (L - 10, L - 5) if LL in Q]
+                    pl = max(here(P)); add_heavy(hf["learned"][L], np.mean(here(P2)), g, P_EDGES)
                     lr = pl >= mdl.thr[L - 5] or (L == 10 and pers)      # the first of the two scans is now: the radar itself, as on the site
                     fc["learned"][L] += cont(lr, wet)
     return {"date": f"{day:%Y-%m-%d}", "stations": len(st), "gauge_values": used, "origins": len(origins),
@@ -294,13 +327,32 @@ def day_check(day, st, G, F, C, mdl, E=None, log=print):
             "hourly": {k: {"n": v["n"].tolist(), "sum_g": round(v["sum_g"], 2), "sum_x": round(v["sum_x"], 2)} for k, v in hourly.items()},
             "forecast": {k: {str(L): c.tolist() for L, c in v.items()} for k, v in fc.items()},
             "per_station": {str(k): v.tolist() for k, v in per_station.items() if v[:3].sum()},
-            "model_to": (json.loads(mdl.info).get("to") if mdl is not None and mdl.ok and mdl.info else None)}
+            "heavy": {"now": {k: v.tolist() for k, v in heavy["now"].items()},
+                      "forecast": {k: {str(L): c.tolist() for L, c in v.items()} for k, v in heavy["forecast"].items()}},
+            "model_to": (json.loads(nets.live.info).get("to") if day > nets.unseen_to.date() and nets.live.ok and nets.live.info else None)}
+
+
+def heavy_sum(days, get):
+    return np.sum([get(d["heavy"]) for d in days if "heavy" in d] or [np.zeros((2, 50), int)], axis=0)
+
+
+def heavy_cut(h):
+    """The first bin called heavy: where the source says it as often as the gauges."""
+    said = np.cumsum(h.sum(0)[::-1])[::-1]
+    return int(np.argmin(abs(said[1:] - h[0].sum()))) + 1
+
+
+def heavy_n(h, cut):
+    a, b = int(h[0, cut:].sum()), int(h[1, cut:].sum())
+    return [a, int(h[0].sum()) - a, b, int(h[1].sum()) - b]
 
 
 def summary(out_dir, st):
     days = sorted(glob.glob(os.path.join(out_dir, "days", "*.json")))
     D = [json.load(open(p)) for p in days]
     def tot(sel):
+        def hv(get):
+            return heavy_n(heavy_sum(sel, get), heavy_cut(heavy_sum(D, get)))
         S = {"days": len(sel), "from": sel[0]["date"] if sel else None, "to": sel[-1]["date"] if sel else None,
              "now": {}, "forecast": {}, "learned_in_training_days": sum(1 for d in sel if d.get("model_to") and d["date"] <= d["model_to"][:10])}
         for k in ("raw", "composite"):
@@ -315,12 +367,25 @@ def summary(out_dir, st):
         for k in METHODS:
             S["forecast"][k] = {str(L): [int(v) for v in np.sum([d["forecast"].get(k, {}).get(str(L), [0] * 4) for d in sel], axis=0)] if sel else [0] * 4
                                 for L in LEADS}
+        S["heavy"] = {"now": {k: hv(lambda h: h["now"][k]) for k in ("raw", "composite")},
+                      "forecast": {k: {str(L): hv(lambda h: h["forecast"][k][str(L)]) for L in LEADS} for k in METHODS}} \
+            if sel and all("heavy" in d for d in sel) else None
         return S
     wet_days = [d for d in D if sum(d["now"]["raw"]["n"][:2]) + sum(d["now"]["composite"]["n"][:2]) > 0]
-    res = {"made": datetime.now(IL).strftime("%Y-%m-%d %H:%M"), "gauge_mm": GAUGE_MM, "leads": list(LEADS),
+    res = {"made": datetime.now(IL).strftime("%Y-%m-%d %H:%M"), "gauge_mm": GAUGE_MM, "heavy_mm": HEAVY_MM, "leads": list(LEADS),
            "stations": len(st), "max_km": MAX_KM, "all": tot(wet_days), "week": tot([d for d in wet_days if d["date"] >= f"{date.today() - timedelta(days=7)}"])}
     json.dump(res, open(os.path.join(out_dir, "gauges.json"), "w"), ensure_ascii=False)
     return res
+
+
+def work_init(archive, composites):
+    global W
+    W = (Frames(archive), Composites(composites), Networks())      # opened in each process: zip files can't be shared
+
+
+def work(job):
+    d, st, G, E = job; t1 = time.time()
+    return d, day_check(d, st, G, *W, E), time.time() - t1
 
 
 def main():
@@ -345,15 +410,16 @@ def main():
             raise SystemExit(f"only {answered}/{len(st)} stations answered: nothing saved, try again later")
         E = ecmwf_series(st, want[0], want[-1])
         print(f"ECMWF: {sum(len(v) for v in E.values())} station-hours", flush=True)
-        F = Frames(a.archive); C = Composites(a.composites)
-        print(f"radar frames {len(F.path)}, composites {len(C.zips)}", flush=True)
-        mdl = dl.Model()
-        for d in want:
-            t1 = time.time()
-            r = day_check(d, st, G, F, C, mdl, E)
-            json.dump(r, open(os.path.join(a.out, "days", f"{d:%Y-%m-%d}.json"), "w"))
-            print(f"{d}: {r['gauge_values']} gauge values, {r['origins']} origins, raw {r['now']['raw']['n']}, "
-                  f"composite {r['now']['composite']['n']} ({time.time() - t1:.0f}s)", flush=True)
+        def jobs():                                        # each day gets only its own hours
+            for d in want:
+                t0 = datetime.combine(d, datetime.min.time()); t2 = t0 + timedelta(hours=27)
+                cut = lambda X: {i: {t: v for t, v in x.items() if t0 <= t <= t2} for i, x in X.items()}
+                yield d, st, cut(G), cut(E)
+        with Pool(min(4, os.cpu_count() or 1), work_init, (a.archive, a.composites)) as pool:
+            for d, r, sec in pool.imap_unordered(work, jobs()):
+                json.dump(r, open(os.path.join(a.out, "days", f"{d:%Y-%m-%d}.json"), "w"))
+                print(f"{d}: {r['gauge_values']} gauge values, {r['origins']} origins, raw {r['now']['raw']['n']}, "
+                      f"composite {r['now']['composite']['n']} ({sec:.0f}s)", flush=True)
     s = summary(a.out, st)
     print("summary:", json.dumps(s["all"]["now"]), flush=True)
 
