@@ -853,6 +853,7 @@ function labInfo() {
       (d.heavy_weight > 1 ? ` (גשם חזק קיבל משקל פי ${d.heavy_weight} באימון)` : "") + (d.terrain ? " · כולל גובה וים" : "") : "");
 }
 
+const FEW_CASES = 15;        // map points with rain (seen or forecast) per forecast; a rainy day has 100-1000
 function drawVerification() {
   const V = verData(), info = document.getElementById("verinfo");
   const c = document.getElementById("verchart"), dpr = window.devicePixelRatio || 1;
@@ -887,7 +888,9 @@ function drawVerification() {
   const when = verPeriod === "recent" ? `נתוני המכ"ם מ־${hhmm(parseLocal(V.from))} עד ${hhmm(parseLocal(V.to))}`
              : verPeriod === "today" ? "היום" : `מ־${V.from.split("-").reverse().join("/")}`;
   info.innerHTML = `${when}: בדקנו ${ecmMode ? V.nwp_forecasts : V.forecasts} תחזיות מול מה שהמכ"ם הראה בפועל.<br>` +
-    `<b>${METRIC_TEXT[verMetric][0]}</b> = ${METRIC_TEXT[verMetric][1]}` + labInfo();
+    `<b>${METRIC_TEXT[verMetric][0]}</b> = ${METRIC_TEXT[verMetric][1]}` +
+    // a nearly dry period: a few small spots decide the score, and ECMWF may have none
+    (Math.max(...(V.cases || [Infinity])) / Math.max(1, V.forecasts) < FEW_CASES ? `<br>🌤️ ${verPeriod === "recent" ? "בשעתיים האחרונות" : verPeriod === "today" ? "היום" : "בתקופה הזו"} כמעט לא ירד גשם, אז הציונים עוד לא אומרים הרבה.` : "") + labInfo();
   const pad = { l: 40, r: 16, t: 12, b: 34 }, L = V.leads, maxL = L[L.length - 1];
   const xv = t => pad.l + t / maxL * (W - pad.l - pad.r), yv = p => H - pad.b - p / 100 * (H - pad.t - pad.b);
   g.font = "11px Rubik, system-ui"; g.fillStyle = "#667085"; g.strokeStyle = "#e4e7ec"; g.lineWidth = 1;
