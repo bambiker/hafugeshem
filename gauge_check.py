@@ -21,7 +21,7 @@ Results: one JSON per Israel date in OUT/days, and OUT/gauges.json with the tota
 
   python gauge_check.py --archive DIR [--archive DIR2 ...] --composites ZIPDIR --out DIR [--days 2 | --from YYYY-MM-DD]
 """
-import argparse, glob, io, json, os, sys, time, zipfile
+import argparse, glob, io, json, os, re, sys, time, zipfile
 from datetime import datetime, timedelta, date
 from multiprocessing import Pool
 from zoneinfo import ZoneInfo
@@ -44,6 +44,7 @@ HEAVY_MM = 0.5                 # mm in 10 minutes = 3 mm/h
 MM_EDGES = np.geomspace(.02, 60, 49)            # bins of the heavy-rain histograms: amounts, and chances (learned)
 P_EDGES = np.linspace(.01, .97, 49)
 METHODS = ("persistence", "advection", "learned", "ecmwf")
+MAX_WAIT_MIN = 60             # give up on the gauge API after this
 ORIGIN_EVERY = 20              # minutes
 MIN_ANSWERED = 0.7             # share of the stations that must answer, else nothing is saved
 MAX_KM = 150                   # stations farther from the radar are left out (the beam is too high there)
@@ -51,17 +52,28 @@ MM = np.array([0.0] + sorted(n.CB_MM), np.float32)
 five = timedelta(minutes=5)
 
 
+SESSION = requests.Session()          # one connection kept open: new ones to the API often hang
+
+
 def api_get(path, tok, tries=3):
     for k in range(tries):
         try:
-            r = requests.get(API + path, headers={"Authorization": f"ApiToken {tok}"}, timeout=(15, 90))
-            if r.status_code == 200:
-                return r.json() if r.content else None
+            r = SESSION.get(API + path, headers={"Authorization": f"ApiToken {tok}"}, timeout=(8, 60))
             if r.status_code == 204:
                 return None
-            print("api", path, r.status_code, flush=True)
+            if r.status_code == 200:
+                if not r.content:
+                    return None
+                try:
+                    return r.json()
+                except ValueError:                         # a page instead of data: say which, without the data itself
+                    text = " ".join(re.sub(r"<[^>]*>", " ", r.text[:3000]).split())
+                    print("api", path.split("?")[0], f"200 but not JSON, {r.headers.get('content-type')}, "
+                          f"{len(r.content)} bytes: {text[:120]}", flush=True)
+            else:
+                print("api", path.split("?")[0], r.status_code, flush=True)
         except Exception as e:
-            print("api", path, e, flush=True)
+            print("api", path.split("?")[0], type(e).__name__, flush=True)
         time.sleep(3 * (k + 1))
     return None
 
@@ -115,18 +127,23 @@ def ecmwf_series(st, d0, d1, model="ecmwf_ifs025"):
 
 def gauge_series(st, tok, d0, d1):
     """{station id: {Israel time (end of 10 min): mm}} for dates d0..d1 (inclusive)."""
-    from concurrent.futures import ThreadPoolExecutor
     url = lambda s: f"/stations/{s['id']}/data/{s['ch']}?from={d0:%Y/%m/%d}&to={d1 + timedelta(days=1):%Y/%m/%d}"
-    with ThreadPoolExecutor(1) as ex:                   # one at a time: the API stops answering when asked in parallel
-        replies = list(ex.map(lambda s: api_get(url(s), tok), st))
-    for rnd in range(3):                                # the API answers on and off: ask the silent ones again later
+    replies, t_end, silent = [None] * len(st), time.time() + 60 * MAX_WAIT_MIN, 0
+    for rnd in range(6):                                # the API answers on and off: ask the silent ones again later
         missing = [k for k, js in enumerate(replies) if js is None]
-        if not missing:
+        if not missing or time.time() > t_end:
             break
-        print(f"  {len(missing)} stations did not answer; again in a minute (round {rnd + 1})", flush=True)
-        time.sleep(60)
-        for k in missing:
+        if rnd:
+            print(f"  {len(missing)} stations did not answer; again in a minute (round {rnd})", flush=True)
+            time.sleep(60)
+        for k in missing:                               # one at a time: it stops answering when asked in parallel
+            if time.time() > t_end:
+                break
             replies[k] = api_get(url(st[k]), tok, tries=2)
+            silent = 0 if replies[k] is not None else silent + 1
+            if silent >= 4:                             # it stopped answering: leave it alone for a while
+                print("  not answering; waiting 4 minutes", flush=True)
+                time.sleep(240); silent = 0
     out = {}
     for k, (s, js) in enumerate(zip(st, replies)):
         ser = {}
