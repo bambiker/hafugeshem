@@ -1,0 +1,130 @@
+"""Study: does calibrating to the rain gauges make the FORECAST right more often, or only the amounts?
+
+From an origin every ORIGIN minutes, at every IMS station, LEADS minutes ahead: rain or dry in the 10 minutes ending
+then, by the moved radar and the learned model as they are, with only their limit chosen again for the gauges, and with
+a small model fitted to the gauges on top (the calibration: strength, surroundings, distance, height). Each is judged
+twice: against the gauges, and against the raw radar that came later, as in the site's own accuracy chart.
+Every day is forecast by a network that was not trained on it (model/folds), and every calibration is judged on days
+and stations it was not fitted on. Prints totals only.
+  python gauge_forecast_ml.py --archive DIR [--archive DIR2] --from 2026-11-17 --to 2026-12-17"""
+import argparse, glob, json, os, time
+from datetime import date, datetime, timedelta
+from multiprocessing import Pool
+import numpy as np
+from scipy import ndimage
+import gauge_check as gc, nowcast2 as m, dl
+from verify import sample_many
+
+five = timedelta(minutes=5)
+LEADS, ORIGIN, GROUPS, WET = (10, 30, 60), 20, 4, .1 - 1e-6
+G = F = ST = TERR = FOLDS = None
+QS = sorted({q for L in LEADS for q in (L - 10, L - 5) if q})
+MOVED = ["m1", "m2", "m5", "m15", "wet15", "now"]
+NET = ["p1", "p2", "q1", "q2", "r2"]
+NAMES = MOVED + NET + ["km", "height", "lead", "gauge", "radar", "thr", "station", "day"]
+I = {k: i for i, k in enumerate(NAMES)}
+
+
+def day(d):
+    rows, start = [], datetime.combine(d, datetime.min.time())
+    xs = np.array([s["px"] for s in ST], float); ys = np.array([s["py"] for s in ST], float); n_ = len(ST)
+    cx_ = np.clip(xs / dl.DS - .5, 0, 233.9); cy_ = np.clip(ys / dl.DS - .5, 0, 233.9)
+    height = TERR[np.clip((ys / 4).astype(int), 0, 234), np.clip((xs / 4).astype(int), 0, 234)]; km = np.array([s["km"] for s in ST])
+    pick = lambda f, x, y: f[np.clip(np.round(y).astype(int), 0, f.shape[0] - 1), np.clip(np.round(x).astype(int), 0, f.shape[1] - 1)]
+    for k in range(0, 1440, ORIGIN):
+        t0 = start + timedelta(minutes=k)
+        if not all(t0 - j * five in F for j in range(7)): continue
+        targets = [L for L in LEADS if t0 + timedelta(minutes=L - 10) in F and t0 + timedelta(minutes=L - 5) in F]
+        g = {L: np.array([G.get(s["id"], {}).get(t0 + timedelta(minutes=L), np.nan) for s in ST]) for L in targets}
+        if not targets or all(np.isnan(v).all() for v in g.values()): continue
+        f0 = F[t0]
+        if f0.max() < .1 and all(np.nansum(v) == 0 for v in g.values()): continue
+        mdl = min(FOLDS, key=lambda x: min(abs(t0 - h) for h in x[0]))[1]
+        U, V, _, (cy, cx) = m.motion_field([(t0 - j * five, F[t0 - j * five]) for j in range(6, -1, -1)])
+        X = dl.features({l: F[t0 - timedelta(minutes=l)] for l in dl.LAGS}, U, V, cy, cx, sample_many, QS, use_terrain=mdl.terrain)
+        P = {q: [ndimage.map_coordinates(c, [cy_, cx_], order=1) for c in mdl.probs(X[q])] for q in QS}
+        pos = {0: (xs, ys)}
+        for q in range(1, max(QS) + 1):
+            vx, vy = sample_many(U, V, cy, cx, *pos[q - 1]); pos[q] = (pos[q - 1][0] - vx, pos[q - 1][1] - vy)
+        b3, b9, b25 = (ndimage.uniform_filter(f0, z, mode="constant") for z in (3, 9, 25)); w25 = ndimage.uniform_filter((f0 >= .1).astype(np.float32), 25, mode="constant")
+        for L in targets:
+            a, b = L - 10, L - 5; pa = P[a] if a else [pick(b3, xs, ys) >= thr for thr in (.1, 2, 6)]
+            fut = np.maximum(pick(ndimage.uniform_filter(F[t0 + a * five / 5], 3), xs, ys), pick(ndimage.uniform_filter(F[t0 + b * five / 5], 3), xs, ys))
+            full = lambda v: np.full(n_, v, float)
+            rows.append(np.c_[pick(b3, *pos[a]), pick(b3, *pos[b]), pick(b9, *pos[b]), pick(b25, *pos[b]), pick(w25, *pos[b]), pick(b3, xs, ys),
+                              pa[0], P[b][0], pa[1], P[b][1], P[b][2], km, height, full(L), g[L], fut, full(mdl.thr[b]), np.arange(n_), full(d.toordinal())].astype(np.float32))
+    print(f"{d} done", flush=True)
+    return np.concatenate(rows) if rows else np.zeros((0, len(NAMES)), np.float32)
+
+
+def fit(X, Y, tr, te, cols, loss):
+    from sklearn.ensemble import HistGradientBoostingRegressor as R, HistGradientBoostingClassifier as K
+    ix = [I[c] for c in cols]; kw = dict(learning_rate=.05, max_iter=200, max_leaf_nodes=12, min_samples_leaf=150, l2_regularization=5, random_state=0)
+    kw["monotonic_cst"] = [1 if c in ("m1", "m2", "p1", "p2", "q2") else 0 for c in cols]
+    if loss == "rain": return K(**kw).fit(X[tr][:, ix], Y[tr] >= WET).predict_proba(X[te][:, ix])[:, 1]
+    return R(loss="poisson", **kw).fit(X[tr][:, ix], Y[tr]).predict(X[te][:, ix])
+
+
+def sc(say, wet): return 100 * (say & wet).sum() / max(1, (say | wet).sum())
+
+
+def best(p, wet):
+    lims = np.unique(np.quantile(p[p > 0], np.linspace(.02, .995, 80))) if (p > 0).any() else [1.]
+    return max(lims, key=lambda t: sc(p >= t, wet))
+
+
+def study(D):
+    for L in LEADS:
+        X = D[(D[:, I["lead"]] == L) & ~np.isnan(D[:, I["gauge"]])]
+        X = X[(X[:, I["m15"]] > 0) | (X[:, I["p2"]] > .02) | (X[:, I["gauge"]] > 0) | (X[:, I["radar"]] > 0)]
+        g = X[:, I["gauge"]].astype(float); wet = g >= WET; heavy = g >= .5 - 1e-6; radar = X[:, I["radar"]] >= .1 - 1e-6
+        dy = X[:, I["day"]]; days = np.unique(dy); w = np.array([wet[dy == d].sum() for d in days]); cum = (np.cumsum(w) - w / 2) / max(1, w.sum())
+        db = np.array([min(4, int(c * 5)) for c in cum])[np.searchsorted(days, dy)]; sg = X[:, I["station"]].astype(int) % GROUPS
+        mv = np.maximum(X[:, I["m1"]], X[:, I["m2"]]); net = np.maximum(X[:, I["p1"]], X[:, I["p2"]]); q2 = np.maximum(X[:, I["q1"]], X[:, I["q2"]])
+        asis = {"moved radar, as is": mv >= .1 - 1e-6, "learned (the site), as is": net >= X[:, I["thr"]]}
+        cal = {"moved radar + calibration": MOVED + ["km", "height"], "learned + calibration": NET + MOVED + ["km", "height"]}
+        say = {k: np.zeros(len(X), bool) for k in ["moved radar, new limit", "learned, new limit", *cal]}
+        sayh = {k: np.zeros(len(X), bool) for k in ["moved radar, new limit", "learned, new limit", *cal]}; amt = {k: np.zeros(len(X)) for k in cal}
+        for b in range(5):
+            for q in range(GROUPS):
+                tr, te = (db != b) & (sg != q), (db == b) & (sg == q)
+                if not te.any(): continue
+                say["moved radar, new limit"][te] = mv[te] >= best(mv[tr], wet[tr]); sayh["moved radar, new limit"][te] = mv[te] >= best(mv[tr], heavy[tr])
+                r_ = net / X[:, I["thr"]]; say["learned, new limit"][te] = r_[te] >= best(r_[tr], wet[tr]); sayh["learned, new limit"][te] = q2[te] >= best(q2[tr], heavy[tr])
+                v = next(v for j in range(1, 5) if (v := tr & (db == (b + j) % 5)).any()); t2 = tr & ~v
+                for k, cols in cal.items():
+                    say[k][te] = fit(X, g, tr, te, cols, "rain") >= best(fit(X, g, t2, v, cols, "rain"), wet[v])
+                    amt[k][te] = fit(X, g, tr, te, cols, "mm"); sayh[k][te] = amt[k][te] >= best(fit(X, g, t2, v, cols, "mm"), heavy[v])
+        print(f"\n{L} MINUTES AHEAD: {len(X)} cases, gauge wet {wet.sum()}, 3+ mm/h {heavy.sum()}\n{'':30s} vs GAUGES caught false score | by block of days          | 3+ mm/h score | vs RADAR (site chart) score")
+        for k, s_ in {**asis, **say}.items():
+            h = (s_ & wet).sum(); print(f"{k:30s}           {100 * h / wet.sum():5.1f} {100 * (s_ & ~wet).sum() / max(1, s_.sum()):5.1f} {sc(s_, wet):5.1f} | " +
+                " ".join(f"{sc(s_[db == b], wet[db == b]):4.1f}" for b in range(5)) + f"  | {sc(sayh[k], heavy) if k in sayh else float('nan'):5.1f}        | {sc(s_, radar):5.1f}")
+        print("rain shown / measured: " + ", ".join(f"{k} x{v.sum() / g.sum():.2f}" for k, v in amt.items()) + f"; moved radar as is x{(X[:, I['m1']] + X[:, I['m2']]).sum() / 12 / g.sum():.2f}", flush=True)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(); ap.add_argument("--archive", action="append"); ap.add_argument("--from", dest="d0"); ap.add_argument("--to", dest="d1")
+    ap.add_argument("--origin", type=int, default=ORIGIN); ap.add_argument("--fake", action="store_true", help="test without the gauge API"); a = ap.parse_args()
+    ORIGIN = a.origin; d0, d1 = date.fromisoformat(a.d0), date.fromisoformat(a.d1); here = os.path.dirname(os.path.abspath(__file__))
+    F = gc.Frames(a.archive); TERR = np.load(os.path.join(here, "model", "terrain.npz"))["height"]; FOLDS = []
+    for p in sorted(glob.glob(os.path.join(here, "model", "folds", "fold*.npz"))):
+        mdl = dl.Model(p); FOLDS.append(([datetime.strptime(s, "%Y-%m-%d %H:%M") for s in json.loads(mdl.info)["held_out"]], mdl))
+    days = [d0 + timedelta(days=k) for k in range((d1 - d0).days + 1)]; days = [d for d in days if any(t.date() == d for t in F.path)]
+    if a.fake:
+        rg = np.random.default_rng(0); ST = [{"id": i, "px": rg.uniform(380, 560), "py": rg.uniform(300, 640), "km": rg.uniform(5, 140)} for i in range(60)]; G = {i: {} for i in range(60)}
+        for t in F.path:
+            if t.date() in days and t.minute % 10 == 0 and t - five in F and t - 2 * five in F:
+                f = (F[t - five] + F[t - 2 * five]) / 2
+                for s in ST: G[s["id"]][t] = np.floor(gc.at(f, s["px"], s["py"]) * 4 / 6 * rg.gamma(4, .25) * 10 + .3) / 10
+    else:
+        tok = os.environ["IMS_API_TOKEN"].strip()
+        for tr in range(8):                        # the API answers on and off
+            ST = gc.stations(tok)
+            if ST: break
+            print("  no station list; again in 3 minutes", flush=True); time.sleep(180)
+        if not ST: raise SystemExit("the gauge API does not answer")
+        G = gc.gauge_series(ST, tok, d0, d1)
+        if sum(1 for v in G.values() if v) < gc.MIN_ANSWERED * len(ST): raise SystemExit("too few stations answered")
+    t1 = time.time()
+    with Pool(min(4, os.cpu_count() or 1)) as p: D = np.concatenate(p.map(day, days, chunksize=1))
+    print(f"table {D.shape} ({time.time() - t1:.0f}s)", flush=True); study(D)

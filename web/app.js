@@ -233,17 +233,17 @@ function dryVerdict(now, p) {
   const base = { state: "dry", label: "☀️ יבש עכשיו" }, n = nextRain(p, now);
   if (!n) return { ...base, big: "שקט באופק", detail: "לא רואים גשם בשעה וחצי הקרובות. אפשר לצאת בראש שקט 😎",
                    sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
-  if (n.none) return { ...base, big: "אין גשם באופק", detail: "לא רואים גשם במכ\"ם, וגם לפי ECMWF לא צפוי גשם בימים הקרובים 😎",
+  if (n.none) return { ...base, big: "אין גשם באופק", detail: "לא צפוי גשם בימים הקרובים. אפשר לצאת בראש שקט 😎",
                        sentence: "יבש, ולא צפוי גשם בימים הקרובים" };
-  const what = n.drizzle ? "טפטוף" : "גשם", clear = "בשעה וחצי הקרובות לא רואים גשם במכ\"ם. ";
+  const what = n.drizzle ? "טפטוף" : "גשם", clear = "בשעה וחצי הקרובות לא צפוי גשם. ";
   if (n.soon) return { ...base, label: `🌤️ יבש עכשיו · ייתכן ${what} בהמשך`, big: "אולי בשעות הקרובות",
-                       detail: clear + `לפי ECMWF ייתכן ${what} אחרי זה, אז כדאי להציץ פה שוב ☂️`,
-                       sentence: `יבש בשעה וחצי הקרובות. לפי ECMWF ייתכן ${what} אחרי זה` };
+                       detail: clear + `ייתכן ${what} אחרי זה, אז כדאי להציץ פה שוב ☂️`,
+                       sentence: `יבש בשעה וחצי הקרובות. ייתכן ${what} אחרי זה` };
   const when = dayPart(n.t, now), at = when.replace(/^יום/, "ביום");
   return { ...base, label: `☀️ יבש עכשיו · ה${what} הבא`, big: when,
-           detail: clear + `לפי ECMWF ה${what} הבא יתחיל ${at}` + (n.t - now < 1440 ? `, בערך ב־${hhmm(n.t)}` : "") +
+           detail: clear + `ה${what} הבא צפוי להתחיל ${at}` + (n.t - now < 1440 ? `, בערך ב־${hhmm(n.t)}` : "") +
              (n.before === null ? " 😎" : `. ייתכן טפטוף קל כבר ${dayPart(n.before, now).replace(/^יום/, "ביום")} ☂️`),
-           sentence: `יבש עכשיו. לפי ECMWF ה${what} הבא צפוי ${at}` };
+           sentence: `יבש עכשיו. ה${what} הבא צפוי ${at}` };
 }
 
 function verdict(fc, now) {

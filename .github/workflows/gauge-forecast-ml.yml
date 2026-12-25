@@ -1,0 +1,29 @@
+# Study: does calibrating to the gauges improve the forecast itself (gauge_forecast_ml.py)? Prints totals only.
+name: Gauge-calibrated forecast (study)
+on:
+  workflow_dispatch:
+    inputs:
+      from: { default: "2026-11-17" }
+      to: { default: "2026-12-17" }
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMS_API_TOKEN: ${{ secrets.IMS_API_TOKEN }}
+      OPENBLAS_NUM_THREADS: 1
+      D0: ${{ inputs.from }}
+      D1: ${{ inputs.to }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt requests scikit-learn
+      - run: |
+          url="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}"
+          git clone --quiet --depth 1 --branch archive "$url" arch_live
+          git clone --quiet --depth 1 --branch archive-hybrid "$url" arch_hybrid
+          python gauge_forecast_ml.py --archive arch_live --archive arch_hybrid --from "$D0" --to "$D1"
