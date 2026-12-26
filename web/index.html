@@ -178,6 +178,7 @@
   /* side card */
   #motion { font-size:16px; font-weight:600; margin-bottom:8px; line-height:1.45; }
   .tips { margin:0; padding:0; list-style:none; display:grid; gap:8px; }
+  .tips li[hidden], #motion[hidden] { display:none; }
   .tips li { display:flex; gap:8px; font-size:14px; color:#334155; line-height:1.5; }
 
   /* accuracy */
@@ -307,7 +308,7 @@
   <section class="card">
     <div id="motion"></div>
     <ul class="tips">
-      <li><span>➡️</span><span>החיצים מראים לאן הגשם נוסע. חץ ארוך = גשם ממהר.</span></li>
+      <li id="arrowtip"><span>➡️</span><span>החיצים מראים לאן הגשם נוסע. חץ ארוך = גשם ממהר.</span></li>
       <li><span>🎯</span><span>הכי מדויק ל־15–30 הדקות הקרובות. אחרי זה זה יותר כיוון כללי מאשר שעון שוויצרי.</span></li>
       <li><span>📡</span><span>הנתונים: <a href="https://ims.gov.il/he/RadarSatellite" target="_blank" rel="noopener">מכ"ם השירות המטאורולוגי</a>, מתעדכן כל 5 דקות. הכמויות מתוקנות לפי המכ"ם המשולב.</span></li>
     </ul>

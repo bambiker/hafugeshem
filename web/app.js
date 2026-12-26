@@ -183,6 +183,8 @@ function observed(lat, lon) {
   return FRAMES.slice(-7).map(f => ({ t: f.time, r: rainAt(f, x, y) }));
 }
 
+const motionMeasured = () => META.motion.measured.some(r => r.some(Boolean));
+
 function kmh(lat, lon) {
   const [x, y] = toPx(lat, lon), [vx, vy] = motionAt(x, y), { N, S, E, W } = META.bounds, [w, h] = META.size;
   const kx = (E - W) / w * 111.32 * Math.cos(lat * Math.PI / 180), ky = (N - S) / h * 110.57;
@@ -394,8 +396,13 @@ function update() {
       : `<span>📡 מכ"ם מ־${hhmm(last.time)} · לפני ${age} דק'</span>`) +
     ` <button id="refresh" title="בדיקה אם יש נתוני מכ&quot;ם חדשים">🔄 רענון</button>`;
   const k = kmh(point.lat, point.lon);
-  document.getElementById("motion").textContent = k.spd < 3 ? "💨 הגשם אצלכם כמעט עומד במקום"
-    : `💨 הגשם אצלכם נוסע בכ־${k.spd.toFixed(0)} קמ"ש, ומגיע מ${k.name}`;
+  // speeds come from the radar pictures: with no rain on the map there is nothing to measure (all zeros), and with no
+  // rain within ~50 km there is nothing to tell about "your" rain
+  const moving = motionMeasured(), near = moving && wetFrac(last, ...toPx(point.lat, point.lon), 80).p > 0.002;
+  document.getElementById("motion").hidden = !near;
+  document.getElementById("arrowtip").hidden = !moving;
+  document.getElementById("motion").textContent = k.spd < 3 ? "💨 הגשם באזור שלכם כמעט עומד במקום"
+    : `💨 הגשם באזור שלכם נוסע בכ־${k.spd.toFixed(0)} קמ"ש, ומגיע מ${k.name}`;
   draw(obs, fc, now);
   if (marker) marker.setLatLng([point.lat, point.lon]);
   pinCells();
@@ -597,6 +604,7 @@ function arrows() {
   // arrows on an even screen grid, redrawn on zoom/pan: same spacing at any zoom, so none seems to point at a place.
   // direction = where the rain moves; length = speed (longer = faster); black = measured nearby, gray = estimated
   const layer = L.layerGroup(), size = map.getSize(), GAP = 95;
+  if (!motionMeasured()) return layer;                       // no rain to follow: no arrows, and no "standing" dots
   const [w, h] = META.size, { cy, cx, stride, measured } = META.motion;
   for (let sy = GAP / 2; sy < size.y; sy += GAP) for (let sx = GAP / 2; sx < size.x; sx += GAP) {
     const ll = map.containerPointToLatLng([sx, sy]), [x, y] = toPx(ll.lat, ll.lng);
