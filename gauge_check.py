@@ -362,13 +362,16 @@ def heavy_sum(days, get):
 
 
 def heavy_cut(h):
-    """The first bin called heavy: where the source says it as often as the gauges."""
-    said = np.cumsum(h.sum(0)[::-1])[::-1]
-    return int(np.argmin(abs(said[1:] - h[0].sum()))) + 1
+    """Where heavy starts, in bins and parts of a bin: the source then says it exactly as often as the gauges."""
+    said, want = np.cumsum(h.sum(0)[::-1])[::-1].astype(float), h[0].sum()      # said[k]: values in bin k and up
+    k = max(1, int(np.sum(said >= want)) - 1)               # the last bin edge that still says it often enough
+    nxt = said[k + 1] if k + 1 < len(said) else 0.0
+    return k + float(np.clip((said[k] - want) / max(1.0, said[k] - nxt), 0, 1))
 
 
 def heavy_n(h, cut):
-    a, b = int(h[0, cut:].sum()), int(h[1, cut:].sum())
+    k, part = int(cut), 1 - (cut - int(cut))                # the bin that holds the limit counts in part
+    a, b = (int(round(float(r[k + 1:].sum() + part * r[k:k + 1].sum()))) for r in h)
     return [a, int(h[0].sum()) - a, b, int(h[1].sum()) - b]
 
 
