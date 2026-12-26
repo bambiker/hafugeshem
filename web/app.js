@@ -1081,7 +1081,7 @@ async function drawGauges() {
     return;
   }
   h += `<div class="note">${S.days} ימי גשם, ${dd(S.from)}–${dd(S.to)}, ${GAUGES.stations} תחנות. ` + (heavy
-      ? `חזק = לפחות ${GAUGES.heavy_mm} מ"מ ב־10 דקות במד (${GAUGES.heavy_mm * 6} מ"מ לשעה). לכל שיטה סף משלה, כך שתגיד "חזק" באותה תדירות כמו המדים.`
+      ? `חזק = לפחות ${GAUGES.heavy_mm} מ"מ ב־10 דקות במד.`
       : `גשם = לפחות ${GAUGES.gauge_mm} מ"מ ב־10 דקות במד.`) + `</div>
     <div id="gwrap" style="position:relative"><canvas id="gchart" style="width:100%;height:240px;display:block;touch-action:pan-y"></canvas>
       <div id="gtip" class="note" style="min-height:1.6em;text-align:center"></div></div>
