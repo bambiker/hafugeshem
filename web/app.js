@@ -42,33 +42,41 @@ function nowIsrael() {
   return parseLocal(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00`);
 }
 
+function greyOf(img) {                                   // the grey values of a picture
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const px = new Uint32Array(g.getImageData(0, 0, c.width, c.height).data.buffer), out = new Uint8Array(px.length);
+  for (let i = 0; i < out.length; i++) out[i] = px[i];      // the lowest byte: red
+  return out;
+}
+
 async function loadFrame(f) {
   const img = new Image();
   img.src = f.file;
   await img.decode();
-  const c = document.createElement("canvas");
-  c.width = img.width; c.height = img.height;
-  const g = c.getContext("2d");
-  g.drawImage(img, 0, 0);
-  const px = g.getImageData(0, 0, c.width, c.height).data;
-  const mm = new Float32Array(c.width * c.height);
-  const lv = new Uint8Array(c.width * c.height);
-  for (let i = 0; i < mm.length; i++) { const l = px[i * 4]; lv[i] = l; mm[i] = l ? META.levels_mm[l - 1] : 0; }
-  return { time: parseLocal(f.time), mm, lv, url: colorize(lv, c.width, c.height) };
+  const lv = greyOf(img);
+  return new MapFrame({ time: parseLocal(f.time), file: f.file, lv }, img.width, img.height);
 }
+
+// one map picture. The amounts and the coloured image are made only when first needed: making them for all the
+// frames at once froze slow phones for seconds
+class MapFrame {
+  constructor(o, w, h) { Object.assign(this, o); this.w = w; this.h = h; this.table = Float32Array.from([0, ...META.levels_mm]); }
+  // mm/h at a pixel. Single precision matters: nine times 0.2 in double precision averages to just under 0.2
+  mm(i) { return this.table[this.lv[i]]; }
+  get url() { return this._url || (this._url = colorize(this.pinned || this.lv, this.w, this.h)); }
+  pin(lv) { this.pinned = lv; this._url = null; }        // the same picture with the patch around the chosen place
+}
+const nextTurn = () => new Promise(r => setTimeout(r, 0));   // lets the page draw and answer touches between steps
 
 // the learned forecast: rain probability per lead on the coarse grid (one grey PNG, leads stacked), and the
 // threshold above which it means rain. Up to 60 minutes it decides rain or dry on the map and at the pin.
 let LEARN = null;
-async function loadLearned() {
-  const L = META.learned;
+async function loadLearned(meta) {
+  const L = meta.learned;
   if (!L) return null;
   const img = new Image(); img.src = L.file; await img.decode();
-  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
-  const g = c.getContext("2d"); g.drawImage(img, 0, 0);
-  const px = g.getImageData(0, 0, c.width, c.height).data, P = new Uint8Array(c.width * c.height);
-  for (let i = 0; i < P.length; i++) P[i] = px[i * 4];
-  return { ...L, P };
+  return { ...L, P: greyOf(img) };
 }
 function learnedP(lead, x, y, cls = 0) {  // probability (0..1) of a class at a full-size pixel, bilinear
   if (!LEARN) return null;
@@ -102,12 +110,10 @@ const levelOf = a => { let l = 0; for (let i = 0; i < META.levels_mm.length; i++
 function colorize(lv, w, h) {
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   const g = c.getContext("2d"), out = g.createImageData(w, h);
-  const rgb = META.levels_mm.map(v => { const s = META.colors[String(v)] || META.colors[v.toFixed(1)]; return [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16)); });
-  for (let i = 0; i < w * h; i++) {
-    const l = lv[i]; if (!l) continue;
-    const [r, gg, b] = rgb[l - 1];
-    out.data[i * 4] = r; out.data[i * 4 + 1] = gg; out.data[i * 4 + 2] = b; out.data[i * 4 + 3] = 200;
-  }
+  const px = new Uint32Array(out.data.buffer), rgba = new Uint32Array(256);      // alpha, blue, green, red
+  META.levels_mm.forEach((v, k) => { const s = META.colors[String(v)] || META.colors[v.toFixed(1)], [r, gg, b] = [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16));
+                                     rgba[k + 1] = ((200 << 24) | (b << 16) | (gg << 8) | r) >>> 0; });
+  for (let i = 0; i < px.length; i++) px[i] = rgba[lv[i]];
   g.putImageData(out, 0, 0);
   return c.toDataURL();
 }
@@ -125,7 +131,7 @@ function rainAt(frame, x, y) {
   const [w, h] = META.size, xi = Math.round(x), yi = Math.round(y);
   if (xi < RADIUS || yi < RADIUS || xi >= w - RADIUS || yi >= h - RADIUS) return NaN;
   let s = 0, n = 0;
-  for (let dy = -RADIUS; dy <= RADIUS; dy++) for (let dx = -RADIUS; dx <= RADIUS; dx++) { s += frame.mm[(yi + dy) * w + xi + dx]; n++; }
+  for (let dy = -RADIUS; dy <= RADIUS; dy++) for (let dx = -RADIUS; dx <= RADIUS; dx++) { s += frame.mm((yi + dy) * w + xi + dx); n++; }
   return s / n;
 }
 
@@ -136,7 +142,7 @@ function wetFrac(frame, x, y, r) {
   let wet = 0, n = 0, s = 0;
   for (let yy = Math.max(0, yi - r); yy <= Math.min(h - 1, yi + r); yy++)
     for (let xx = Math.max(0, xi - r); xx <= Math.min(w - 1, xi + r); xx++) {
-      n++; const v = frame.mm[yy * w + xx]; if (v >= META.rain_mm) { wet++; s += v; }
+      n++; const v = frame.mm(yy * w + xx); if (v >= META.rain_mm) { wet++; s += v; }
     }
   return { p: wet / n, wm: wet ? s / wet : 0 };
 }
@@ -414,7 +420,7 @@ const MAP_FC_MIN = 60;
 let FC_FRAMES = [];
 const mapFrames = () => FRAMES.concat(FC_FRAMES);
 
-function makeForecastFrames() {
+async function makeForecastFrames(stale) {              // one frame at a time; null when newer data arrived meanwhile
   const last = FRAMES[FRAMES.length - 1], [w, h] = META.size, G = 8;
   const nx = Math.ceil(w / G) + 1, ny = Math.ceil(h / G) + 1;
   const X = new Float32Array(nx * ny), Y = new Float32Array(nx * ny);
@@ -423,6 +429,8 @@ function makeForecastFrames() {
   for (let m = 1; m <= MAP_FC_MIN; m++) {
     for (let k = 0; k < X.length; k++) { const [vx, vy] = motionAt(X[k], Y[k]); X[k] -= vx; Y[k] -= vy; }
     if (m % 5) continue;
+    await nextTurn();
+    if (stale()) return null;
     const lv = new Uint8Array(w * h), nz = new Float32Array(w * h), N0 = cellNoise(w, h);
     for (let y = 0; y < h; y++) {
       const fy = y / G, j = Math.floor(fy), ay = fy - j;
@@ -433,6 +441,7 @@ function makeForecastFrames() {
         if (ox >= 0 && oy >= 0 && ox < w && oy < h) { lv[y * w + x] = last.lv[oy * w + ox]; nz[y * w + x] = N0[oy * w + ox]; }
       }
     }
+    await nextTurn();
     // the learned model decides rain or dry (up to 60 minutes); amounts stay from the moved radar, and where
     // it expects rain the moved radar does not have, light rain is drawn
     if (LEARN && LEARN.leads.includes(m) && (LEARN.classes || 1) > 1) {
@@ -450,7 +459,7 @@ function makeForecastFrames() {
         }
       }
     }
-    out.push({ time: last.time + m, url: colorize(lv, w, h), fc: m, lv });
+    out.push(new MapFrame({ time: last.time + m, fc: m, lv }, w, h));
   }
   return out;
 }
@@ -548,7 +557,7 @@ function pinCells() {
         for (let x = Math.max(0, px - R); x <= Math.min(w - 1, px + R); x++)
           if ((x - px) ** 2 + (y - py) ** 2 <= R * R) lv[y * w + x] = l;
     }
-    f.url = colorize(lv, w, h);
+    f.pin(lv);
   }
   const cur = mapFrames()[frameIdx];
   if (cur && cur.fc) overlay.setUrl(cur.url);
@@ -563,21 +572,39 @@ function timeline() {
   document.getElementById("tlfut").hidden = !FC_FRAMES.length;
 }
 
-function setFrames() {
+let DATA_TURN = 0;                                       // grows with every new set of radar frames
+async function setFrames() {
+  const turn = ++DATA_TURN, stale = () => turn !== DATA_TURN;
   FC_FRAMES = [];
   const sl = document.getElementById("slider"); sl.max = FRAMES.length - 1;
   showFrame(FRAMES.length - 1);
   timeline();
-  setTimeout(() => {          // after the page has drawn; ~0.3 s of work
-    FC_FRAMES = makeForecastFrames(); PIN_PATCHED = null; pinCells();
-    sl.max = mapFrames().length - 1;
-    // open on the frame closest to now: when the last scan is 5+ minutes old that is our estimate of now (the scan
-    // moved forward 5, 10, 15... minutes), which beats the old scan at every lead (verification)
-    const k = FC_FRAMES.findIndex(f => Math.abs(f.time - nowIsrael()) <= 2.5);
-    if (k >= 0 && frameIdx === FRAMES.length - 1) showFrame(FRAMES.length + k);
-    document.getElementById("slider").value = frameIdx;
-    timeline();
-  }, 50);
+  await new Promise(r => setTimeout(r, 50));               // after the page has drawn
+  const fc = await makeForecastFrames(stale);
+  if (!fc || stale()) return;
+  FC_FRAMES = fc; PIN_PATCHED = null; pinCells();
+  sl.max = mapFrames().length - 1;
+  // open on the frame closest to now: when the last scan is 5+ minutes old that is our estimate of now (the scan
+  // moved forward 5, 10, 15... minutes), which beats the old scan at every lead (verification)
+  const k = FC_FRAMES.findIndex(f => Math.abs(f.time - nowIsrael()) <= 2.5);
+  if (k >= 0 && frameIdx === FRAMES.length - 1) showFrame(FRAMES.length + k);
+  document.getElementById("slider").value = frameIdx;
+  timeline();
+  await loadOlder(stale);
+  for (const f of mapFrames()) { await nextTurn(); if (stale()) return; void f.url; }   // ready for a smooth play
+}
+
+// the answer needs only the last frames; the earlier ones, for looking back on the map, come after it
+const FIRST_FRAMES = 7;
+async function loadOlder(stale) {
+  const have = new Set(FRAMES.map(f => f.file)), want = META.frames.filter(f => !have.has(f.file));
+  if (!want.length) return;
+  const old = await Promise.all(want.map(loadFrame)).catch(e => { console.error(e); return null; });
+  if (!old || stale()) return;
+  FRAMES = old.concat(FRAMES).sort((a, b) => a.time - b.time);
+  frameIdx += old.length;                                // the same picture stays on the map
+  const sl = document.getElementById("slider"); sl.max = mapFrames().length - 1; sl.value = frameIdx;
+  timeline();
 }
 
 function pulse() {
@@ -679,10 +706,11 @@ function radarOff() {
 }
 
 async function init() {
-  META = await (await fetch("data/nowcast.json", { cache: "no-store" })).json();
+  const early = window.firstData && await window.firstData.catch(() => null);     // asked for in the page's head
+  META = await (early && early.ok ? early : await fetch("data/nowcast.json", { cache: "no-store" })).json();
   if (META.radar_active === false) { radarOff(); return; }
-  FRAMES = await Promise.all(META.frames.map(loadFrame));
-  LEARN = await loadLearned().catch(e => { console.error(e); return null; });
+  [FRAMES, LEARN] = await Promise.all([Promise.all(META.frames.slice(-FIRST_FRAMES).map(loadFrame)),
+                                       loadLearned(META).catch(e => { console.error(e); return null; })]);
   const { N, S, E, W } = META.bounds;
   map = makeMap().setView([31.9, 34.95], 8);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
@@ -747,7 +775,7 @@ async function init() {
   setInterval(update, 60000);
   window.addEventListener("resize", update);
   // fetch newer radar data while the page stays open, and when coming back to it
-  setInterval(refreshData, 2 * 60000);
+  setInterval(() => { if (!document.hidden) refreshData(); }, 2 * 60000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshData(); });
 }
 
@@ -768,8 +796,10 @@ async function refreshData() {
     const meta = await (await fetch("data/nowcast.json", { cache: "no-store" })).json();
     const lastOld = META.frames[META.frames.length - 1].time, lastNew = meta.frames[meta.frames.length - 1].time;
     if (lastNew === lastOld) return;
-    const frames = await Promise.all(meta.frames.map(loadFrame));   // colour levels are the same in every build
-    META = meta; FRAMES = frames;
+    // all the frames again: each build corrects their amounts anew (colour levels are the same in every build)
+    const [frames, learned] = await Promise.all([Promise.all(meta.frames.map(loadFrame)),
+                                                 loadLearned(meta).catch(e => { console.error(e); return null; })]);
+    META = meta; FRAMES = frames; LEARN = learned;                   // the learned forecast belongs to its radar frame
     if (playTimer) document.getElementById("play").click();
     redrawArrows();
     setFrames();
@@ -778,7 +808,7 @@ async function refreshData() {
   } catch (e) { console.error(e); } finally { refreshing = false; }
 }
 
-init().catch(e => { document.getElementById("label").textContent = "😵 משהו השתבש בטעינה. נסו לרענן את הדף"; console.error(e); });
+init().finally(() => window.loadStats && window.loadStats()).catch(e => { document.getElementById("label").textContent = "😵 משהו השתבש בטעינה. נסו לרענן את הדף"; console.error(e); });
 
 // ---- install as an app (PWA) ----
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(console.error);

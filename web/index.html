@@ -3,8 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script async src="https://www.googletagmanager.com/gtm.js?id=GTM-NG2DJWM9"></script>
 <script>
+  window.firstData = fetch("data/nowcast.json", { cache: "no-store" });   // the forecast first: asked for before the scripts arrive
+  window.firstData.catch(() => {});
+  // the visit counter waits for the answer (app.js calls this), or 4 seconds
+  window.loadStats = function () {
+    window.loadStats = null;
+    var s = document.createElement("script"); s.async = true;
+    s.src = "https://www.googletagmanager.com/gtm.js?id=GTM-NG2DJWM9"; document.head.appendChild(s);
+  };
+  setTimeout(function () { if (window.loadStats) window.loadStats(); }, 4000);
   window.dataLayer = window.dataLayer || [];
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
