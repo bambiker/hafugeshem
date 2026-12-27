@@ -690,6 +690,49 @@ function makeMap() {
   return m;
 }
 
+// ---- backup for OpenStreetMap's map and names: our own copies, fetched only when theirs do not come ----
+const addScript = src => new Promise((ok, no) => {
+  const e = document.createElement("script"); e.src = src; e.onload = ok; e.onerror = no; document.head.appendChild(e);
+});
+let backupCode = null;
+const loadBackup = () => backupCode = backupCode || addScript("backup/backup.js").catch(e => { backupCode = null; throw e; });
+
+// A blocked site gets a picture that says so, as a normal answer: yellow and black stripes down its left side
+const stripes = Object.assign(document.createElement("canvas"), { width: 1, height: 256 }).getContext("2d", { willReadFrequently: true });
+function isBlockedTile(img) {
+  try {
+    stripes.drawImage(img, 13, 0, 1, 256, 0, 0, 1, 256);
+    const d = stripes.getImageData(0, 0, 1, 256).data;
+    let yellow = 0, black = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] < 40) yellow++;
+      else if (d[i] < 25 && d[i + 1] < 25 && d[i + 2] < 25) black++;
+    }
+    return yellow > 60 && black > 60;
+  } catch (e) { return false; }
+}
+
+function addBackground(m) {
+  const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap", crossOrigin: "anonymous" });
+  let good = 0, failed = 0, state = "osm";
+  const change = async why => {
+    if (state !== "osm") return;
+    state = "changing";
+    try {
+      await Promise.all([loadBackup(), addScript("backup/protomaps-leaflet.js")]);
+      const layers = await backupLayers(m);
+      m.removeLayer(osm);
+      layers.forEach(l => l.addTo(m));
+      state = "backup";
+      track("map_backup", { why });
+    } catch (e) { console.error(e); state = "none"; }          // offline, most likely: leave what there is
+  };
+  osm.on("tileload", e => { if (isBlockedTile(e.tile)) change("blocked"); else good++; });
+  osm.on("tileerror", () => { if (++failed >= 4 && failed > good) change("errors"); });
+  osm.addTo(m);
+  setTimeout(() => { if (!good) change("silent"); }, 10000);
+}
+
 function radarOff() {
   const last = META.radar_last ? ` (התמונה האחרונה: ${META.radar_last.slice(8, 10)}/${META.radar_last.slice(5, 7)} ${META.radar_last.slice(11, 16)})` : "";
   document.getElementById("hero").className = "card hero dry";
@@ -701,7 +744,7 @@ function radarOff() {
   document.getElementById("motion").textContent = "";
   map = makeMap().setView([31.9, 34.95], 8);
   map.attributionControl.setPrefix(false);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
+  addBackground(map);
   window.lastSentence = null;
 }
 
@@ -713,7 +756,7 @@ async function init() {
                                        loadLearned(META).catch(e => { console.error(e); return null; })]);
   const { N, S, E, W } = META.bounds;
   map = makeMap().setView([31.9, 34.95], 8);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 13, attribution: "© OpenStreetMap" }).addTo(map);
+  addBackground(map);
   overlay = L.imageOverlay(FRAMES[FRAMES.length - 1].url, [[S, W], [N, E]], { opacity: 0.75 }).addTo(map);
   map.attributionControl.setPrefix(false);
   redrawArrows();
@@ -1019,11 +1062,30 @@ window.addEventListener("resize", () => META && drawVerification());
 
 // ---- place name for a chosen point (OpenStreetMap Nominatim, in Hebrew) ----
 const placeCache = new Map();
+let namesDownUntil = 0, ownNames = null;
+async function ownName(lat, lon) {
+  ownNames = ownNames || (async () => {
+    await loadBackup();
+    return backupPlaces(await (await fetch("backup/places.json")).json());
+  })().catch(e => { ownNames = null; throw e; });
+  return (await ownNames)(lat, lon);
+}
 async function placeName(lat, lon) {
   const key = lat.toFixed(3) + "," + lon.toFixed(3);
   if (placeCache.has(key)) return placeCache.get(key);
+  if (Date.now() < namesDownUntil) return ownName(lat, lon);
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=16&accept-language=he&lat=${lat}&lon=${lon}`;
-  const j = await (await fetch(url)).json();
+  let j;
+  try {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 4000);
+    const r = await fetch(url, { signal: stop.signal });
+    if (!r.ok) throw new Error("names: " + r.status);
+    j = await r.json();
+    clearTimeout(timer);
+  } catch (e) {
+    namesDownUntil = Date.now() + 10 * 60000;             // do not make every tap wait for a server that is down
+    return ownName(lat, lon);
+  }
   const a = j.address || {};
   const town = a.city || a.town || a.village || a.hamlet || a.municipality || a.county;
   const part = a.suburb || a.neighbourhood || a.quarter || a.city_district;
