@@ -4,11 +4,11 @@
 name: Gauge check
 on:
   schedule:
-    - cron: "23 3 * * *"          # after the composite archive (01:41 UTC)
+    - cron: "23 3,7,11,15,19 * * *"   # yesterday after the composite archive (01:41 UTC), and today so far
   workflow_dispatch:
     inputs:
       days:
-        description: "last N full days"
+        description: "last N days (today so far is added when it rained)"
         default: "3"
       from:
         description: "or every day from this date (YYYY-MM-DD)"

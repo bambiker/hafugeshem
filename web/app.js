@@ -1174,7 +1174,7 @@ async function drawGauges() {
     el.innerHTML = h + `<div class="note">${S.days ? "הגשם החזק עוד לא חושב לתקופה הזו." : "לא ירד גשם במדים בתקופה הזו."}</div>`;
     return;
   }
-  h += `<div class="note">${S.days} ימי גשם, ${dd(S.from)}–${dd(S.to)}, ${GAUGES.stations} תחנות. ` + (heavy
+  h += `<div class="note">${S.days} ימי גשם, ${dd(S.from)}–${dd(S.to)}, ${GAUGES.stations} תחנות (עודכן ב־${dd(GAUGES.made)} ${GAUGES.made.slice(11, 16)}). ` + (heavy
       ? `חזק = לפחות ${GAUGES.heavy_mm} מ"מ ב־10 דקות במד.`
       : `גשם = לפחות ${GAUGES.gauge_mm} מ"מ ב־10 דקות במד.`) + `</div>
     <div id="gwrap" style="position:relative"><canvas id="gchart" style="width:100%;height:240px;display:block;touch-action:pan-y"></canvas>

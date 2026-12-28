@@ -426,9 +426,14 @@ def main():
     os.makedirs(os.path.join(a.out, "days"), exist_ok=True)
     today = datetime.now(IL).date()
     d0 = date.fromisoformat(a.d_from) if a.d_from else today - timedelta(days=a.days)
-    want = [d0 + timedelta(days=k) for k in range((today - d0).days)]          # full days only
+    want = [d0 + timedelta(days=k) for k in range((today - d0).days)]
+    def done(d):                                           # a day checked before it ended, or before its composites came, is checked again
+        p = os.path.join(a.out, "days", f"{d:%Y-%m-%d}.json")
+        return os.path.exists(p) and not json.load(open(p)).get("partial")
     if not a.force:
-        want = [d for d in want if not os.path.exists(os.path.join(a.out, "days", f"{d:%Y-%m-%d}.json"))]
+        want = [d for d in want if not done(d)]
+    if any(glob.glob(os.path.join(x, f"{today:%Y}", f"{today:%m}", f"{today:%d}", "*.png")) for x in a.archive):
+        want.append(today)                                 # today so far, when the radar kept rain pictures
     st = stations(tok)
     print(f"{len(st)} stations within {MAX_KM} km; days to check: {len(want)}", flush=True)
     if want:
@@ -445,6 +450,7 @@ def main():
                 yield d, st, cut(G), cut(E)
         with Pool(min(4, os.cpu_count() or 1), work_init, (a.archive, a.composites)) as pool:
             for d, r, sec in pool.imap_unordered(work, jobs()):
+                r["partial"] = d == today or not glob.glob(os.path.join(a.composites, f"composite-{d:%Y-%m-%d}.zip"))
                 json.dump(r, open(os.path.join(a.out, "days", f"{d:%Y-%m-%d}.json"), "w"))
                 print(f"{d}: {r['gauge_values']} gauge values, {r['origins']} origins, raw {r['now']['raw']['n']}, "
                       f"composite {r['now']['composite']['n']} ({sec:.0f}s)", flush=True)
