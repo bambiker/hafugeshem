@@ -931,7 +931,7 @@ function labInfo() {
   const test = [15, 30, 60].map(at).filter(Boolean).join(" · ");
   return `<br>🧪 <b>מודל הלמידה:</b> אומן ב־${when} על ${d.frames} תמונות מכ"ם (${d.periods} תקופות גשם, ${d.from.slice(8, 10)}/${d.from.slice(5, 7)}–${d.to.slice(8, 10)}/${d.to.slice(5, 7)}).` +
     (test ? ` במבחן האימון (על תקופה שלא ראה), הלמידה מול ${vsMain ? "התחזית הראשית" : 'הזזת המכ"ם בלבד'}: ${test}` +
-      (d.heavy_weight > 1 ? ` (גשם חזק קיבל משקל פי ${d.heavy_weight} באימון)` : "") + (d.terrain ? " · כולל גובה וים" : "") : "");
+      (d.terrain ? " · כולל גובה וים" : "") : "");
 }
 
 const FEW_CASES = 15;        // map points with rain (seen or forecast) per forecast; a rainy day has 100-1000
