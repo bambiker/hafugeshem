@@ -53,16 +53,19 @@ SMOOTH_FRAMES, SMOOTH_PASSES = 13, 3       # smoothed motion: the last hour, smo
 DL = dl.Model()
 
 
-def verify_each(allf, snaps, only=None):
+def verify_each(allf, snaps, only=None, points=None):
     """For every frame that has 30 minutes of history, forecast up to 60 minutes ahead and compare with
     what the radar then showed. Returns {origin_time: {"adv": [[hit, miss, false_alarm] per lead],
     "per": [...], "complete": bool}}. "adv" is the forecast, "per" is persistence ("what was, will be").
     Points: a grid over the area where the radar saw rain lately; dry-dry points don't enter the score.
-    only: score just these origin times (the backfill replays the live build's windows)."""
+    only: score just these origin times (the backfill replays the live build's windows).
+    points: (xs, ys) in pixels, to score there instead of over the whole map."""
     cover = np.max([f for _, f in allf], 0) >= m.RAIN_MM
     gy, gx = np.mgrid[100:840:6, 100:840:6]
     sel = cover[gy, gx]
     xs0, ys0 = gx[sel].astype(float), gy[sel].astype(float)
+    if points is not None:
+        xs0, ys0 = (np.asarray(v, float) for v in points)
     times = [t for t, _ in allf]
     h, w = allf[-1][1].shape
     gpx = np.array([n.to_px(la, lo, w, h) for la, lo in nwp.POINTS])
