@@ -7,7 +7,7 @@ run every 5 minutes, which restarts the chain if it ever breaks.)
 It waits only when the next scan is due within that time, not when the radar is off (no scan in the last
 20 minutes) or when it cannot tell what the site shows. It never fails the build: any error ends the wait.
 """
-import json, os, sys, time, urllib.request
+import json, os, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta
 import imsdata
 
@@ -18,10 +18,16 @@ EARLIEST = timedelta(minutes=1)   # a scan is hardly ever up sooner than this af
 
 
 def live_last():
-    n = 1 + int(time.time() / 60) % 127      # another spelling of the address every minute: no cached copy (index.html)
-    name = "".join(f"%{ord(c):x}" if n >> i & 1 else c for i, c in enumerate("nowcast"))
-    with urllib.request.urlopen(SITE.replace("nowcast", name), timeout=20) as r:
-        meta = json.load(r)
+    # another name every minute: no cached copy (index.html, getData)
+    for name in (f"now/{int(time.time() / 60) % 15}", "nowcast"):
+        try:
+            with urllib.request.urlopen(SITE.replace("nowcast", name), timeout=20) as r:
+                meta = json.load(r)
+            break
+        except urllib.error.HTTPError as e:
+            print(name, e.code)
+    else:
+        raise RuntimeError("the site's forecast file does not answer")
     return max(datetime.fromisoformat(f["time"]) for f in meta["frames"])
 
 

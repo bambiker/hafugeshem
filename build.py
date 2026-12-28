@@ -343,5 +343,8 @@ else:
 
 # until the past days are scored on land too, the record of the whole map is shown
 meta["stats"] = period_stats(merge_days(live_days, old_days)) if old_days else period_stats(load_stats(stats_dir)[0] if stats_dir else {}, False)
-with open(os.path.join(out, "data", "nowcast.json"), "w") as fh:
-    json.dump(meta, fh, separators=(",", ":"))
+# the same file under 15 more names, one for each minute: GitHub's edge servers keep a copy of each name for 10 minutes
+os.makedirs(os.path.join(out, "data", "now"), exist_ok=True)
+for name in ["nowcast.json"] + [f"now/{k}.json" for k in range(15)]:
+    with open(os.path.join(out, "data", name), "w") as fh:
+        json.dump(meta, fh, separators=(",", ":"))

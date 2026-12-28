@@ -750,7 +750,7 @@ function radarOff() {
 
 async function init() {
   const early = window.firstData && await window.firstData.catch(() => null);     // asked for in the page's head
-  META = await (early && early.ok ? early : await fetch(dataUrl(), { cache: "no-store" })).json();
+  META = await (early && early.ok ? early : await getData()).json();
   if (META.radar_active === false) { radarOff(); return; }
   [FRAMES, LEARN] = await Promise.all([Promise.all(META.frames.slice(-FIRST_FRAMES).map(loadFrame)),
                                        loadLearned(META).catch(e => { console.error(e); return null; })]);
@@ -836,7 +836,7 @@ async function refreshData() {
   if (refreshing || !META) return;
   refreshing = true;
   try {
-    const meta = await (await fetch(dataUrl(), { cache: "no-store" })).json();
+    const meta = await (await getData()).json();
     const lastOld = META.frames[META.frames.length - 1].time, lastNew = meta.frames[meta.frames.length - 1].time;
     if (lastNew === lastOld) return;
     // all the frames again: each build corrects their amounts anew (colour levels are the same in every build)
