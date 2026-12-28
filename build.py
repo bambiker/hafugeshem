@@ -5,6 +5,12 @@ Usage: python3 build.py OUT_DIR [STATS_DIR]
 OUT_DIR    gets a copy of web/ plus data/ (frames, nowcast.json, stats.json).
 STATS_DIR  (optional) a checkout of the `stats` branch. Verification results of forecasts whose whole
            60 minutes can be checked are added to STATS_DIR/YYYY-MM.json, at most every 15 minutes.
+
+PHASE      (environment) the live site publishes a new scan first and does the slow work after it:
+           fast   what the visitor needs now; the success rates and the higher radar angles are the ones that the
+                  "after" build of the previous run left in the radar cache.
+           after  not published: reads the new volume file, scores the forecasts, saves stats and radar frames.
+           unset  everything in one build.
 """
 import glob, json, os, shutil, sys
 from datetime import datetime, timezone, timedelta
@@ -25,6 +31,12 @@ import hybrid
 IL = ZoneInfo("Asia/Jerusalem")
 STATS_EVERY = timedelta(minutes=15)
 TFMT = "%Y-%m-%dT%H:%M:00"
+
+PHASE = os.environ.get("PHASE", "")
+_t0 = __import__("time").time()
+def step(what):
+    print(f"[{__import__('time').time() - _t0:5.1f}s] {what}", flush=True)
+
 
 out = sys.argv[1] if len(sys.argv) > 1 else "_site"
 stats_dir = sys.argv[2] if len(sys.argv) > 2 else None
@@ -47,6 +59,7 @@ built_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 # Preferred: the raw rain-rate files on the IMS data site (needs IMS_USER/IMS_PASS; ~10 minutes sooner and exact
 # numbers instead of colours). Fallback: the radar image on ims.gov.il. Either way: [(local time, file key, loader)].
 CACHE_DIR = os.environ.get("RADAR_CACHE")
+VERIFIED = os.path.join(CACHE_DIR, "after", "verification.json") if CACHE_DIR else None
 KEEP_FRAMES = 24                                   # 2 hours: 90 minutes for the map + history for verification
 
 
@@ -181,6 +194,9 @@ if radar_active:
         flag_on, sources = web_frames(); source = meta["radar_source"] = "ims.gov.il"
         allf = [(t, load()) for t, key, load in sources]
     mm_levels = sorted(n.CB_MM)                       # 0.1 .. 200
+    step("frames read")
+    if PHASE == "fast":
+        hybrid.MAX_READS = 0
 
     # places where the base scan is blocked (Jerusalem, Judea and Samaria...): rain from a higher elevation
     if source == "data site" and CACHE_DIR and imsdata.LAST_HTML:
@@ -188,6 +204,8 @@ if radar_active:
             allf, meta["hybrid"] = hybrid.Hybrid(os.path.join(CACHE_DIR, "pvol")).merge(allf, imsdata.LAST_HTML, now_il)
         except Exception as e:
             print("hybrid: not used:", e)
+
+    step("higher angles")
 
     def levels(f):
         lv = np.zeros(f.shape, np.uint8)
@@ -199,7 +217,7 @@ if radar_active:
     clutter = declutter.Clutter(stats_dir, allf[-1][1].shape)
     for t, f in allf:
         clutter.learn(t.strftime(TFMT), f)
-    if getattr(clutter, "learned", 0) and (now_il.minute < 5 or clutter.n < 2):   # save about once an hour
+    if PHASE != "fast" and getattr(clutter, "learned", 0) and (now_il.minute < 5 or clutter.n < 2):   # save about once an hour
         clutter.save()
     print(f"clutter: {clutter.n:.0f} dry frames (fading), {getattr(clutter, 'learned', 0)} new, {int(clutter.mask().sum())} px masked")
     raw = allf
@@ -208,7 +226,7 @@ if radar_active:
     # a frame is kept when any frame of the current listing (~1h45) has rain after cleaning, so every rainy
     # spell is saved with the hour or so of radar before and after it. Dry days add nothing.
     arch = os.environ.get("ARCHIVE_DIR")
-    if arch:
+    if arch and PHASE != "fast":
         wet = any((f >= m.SOLID_MM).mean() > ARCHIVE_WET_FRAC for _, f in allf)
         added = 0
         for t, f in (raw if wet else []):
@@ -241,6 +259,7 @@ if radar_active:
         except Exception as e:
             print("learned forecast: not made:", e)
 
+    step("motion and learned forecast")
     # rain amounts on the map: corrected with the IMS composite (radars + gauges), which shows several times
     # more rain than the raw scan. Only amounts change (dry stays dry), and only on the map: the motion,
     # the forecasts' rain/no-rain checks and the stats use the frames as they are.
@@ -265,6 +284,7 @@ if radar_active:
         wet0 = shown0[shown0 >= m.RAIN_MM]           # a high percentile, not the max: one clutter pixel is not rain
         L_["max_now_mm"] = round(float(np.percentile(wet0, 99.5)), 1) if wet0.size else 0.0
 
+    step("rain amounts")
     frames = []
     for t, f in allf[-19:]:          # 90 minutes of radar for the map (each frame ~9 KB)
         name = f"rain_{t:%Y%m%d%H%M}.png"
@@ -272,17 +292,27 @@ if radar_active:
         Image.fromarray(levels(shown), "L").save(os.path.join(out, "data", name), optimize=True)
         frames.append({"time": t.strftime(TFMT), "file": "data/" + name})   # Israel local time
 
-    snaps = nwp.update(stats_dir, now_il)
+    done = None
+    if PHASE == "fast" and VERIFIED and os.path.exists(VERIFIED):
+        done = json.load(open(VERIFIED))
+        if now_il - datetime.strptime(done["made_il"], TFMT) > timedelta(minutes=40):
+            done = None
+    snaps = nwp.update(stats_dir, now_il) if not done else None
     try:
         meta["outlook"] = nwp.outlook(stats_dir, now_il)     # the next rain by ECMWF, for when the radar is dry
     except Exception as e:                                   # an extra: never stops the build
         print("outlook failed:", e)
-    per_origin = verify_each(allf, snaps)
+    per_origin = verify_each(allf, snaps) if not done else {}
     origins = sorted(per_origin)
-    meta["verification"] = summarise([per_origin[t] for t in origins],
+    meta["verification"] = done["recent"] if done else summarise([per_origin[t] for t in origins],
                                      origins[0].strftime(TFMT) if origins else None,
                                      allf[-1][0].strftime(TFMT), len(origins)) if origins else None
-    if stats_dir:
+    if VERIFIED and not done:
+        os.makedirs(os.path.dirname(VERIFIED), exist_ok=True)
+        with open(VERIFIED, "w") as fh:
+            json.dump({"made_il": now_il.strftime(TFMT), "recent": meta["verification"]}, fh)
+    step("success rates" + (" (from the previous run)" if done else ""))
+    if stats_dir and not done:
         changed = record_stats(stats_dir, per_origin, days, state)
         print("stats:", "updated" if changed else "unchanged", state.get("last_origin"))
 

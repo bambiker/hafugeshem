@@ -11,6 +11,7 @@ permissions:
   contents: write   # to save the verification results on the `stats` branch
   pages: write
   id-token: write
+  actions: write    # to start the next run
 
 concurrency:
   group: pages
@@ -19,6 +20,13 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      RADAR_CACHE: radar_cache
+      LISTING_FILE: listing.html
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -53,14 +61,29 @@ jobs:
           restore-keys: radar-
       - name: Wait for a newer radar scan (scheduled runs only)
         if: github.event_name != 'push'
-        timeout-minutes: 5
+        timeout-minutes: 6
         run: python wait_scan.py
         env:
           IMS_USER: ${{ secrets.IMS_USER }}
           IMS_PASS: ${{ secrets.IMS_PASS }}
-      - run: python build.py _site statsdir
+      # the new scan goes out first; everything slow comes after it, for the next run (build.py, PHASE)
+      - name: Build
+        run: python build.py _site statsdir
         env:
-          RADAR_CACHE: radar_cache
+          PHASE: fast
+          IMS_USER: ${{ secrets.IMS_USER }}
+          IMS_PASS: ${{ secrets.IMS_PASS }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Higher radar angles, success rates and radar archive
+        continue-on-error: true
+        timeout-minutes: 5
+        run: rm -f listing.html && python build.py _after statsdir
+        env:
+          PHASE: after
           ARCHIVE_DIR: archivedir
           IMS_USER: ${{ secrets.IMS_USER }}
           IMS_PASS: ${{ secrets.IMS_PASS }}
@@ -71,7 +94,7 @@ jobs:
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit --quiet -m "Verification results"
-          git push --quiet origin stats
+          git push --quiet origin stats || echo "stats push failed (will retry next run)"
       - name: Save new radar frames to the archive
         run: |
           cd archivedir
@@ -80,15 +103,22 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit --quiet -m "Radar frames"
           git push --quiet origin archive || echo "archive push failed (will retry next run)"
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Start the next run, unless one is already waiting or the radar is off
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY' || exit 0
+          import json, sys
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+          m = json.load(open("_site/data/nowcast.json"))
+          now = datetime.now(ZoneInfo("Asia/Jerusalem")).replace(tzinfo=None)
+          fresh = m.get("radar_active") and now - datetime.fromisoformat(m["frames"][-1]["time"]) < timedelta(minutes=30)
+          sys.exit(0 if fresh else 1)
+          PY
+          n=0
+          for s in queued pending; do
+            n=$((n + $(gh api "repos/${{ github.repository }}/actions/workflows/pages.yml/runs?status=$s" --jq .total_count)))
+          done
+          if [ "$n" -gt 0 ]; then echo "a run is already waiting"; exit 0; fi
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/pages.yml/dispatches" -f ref=main && echo started

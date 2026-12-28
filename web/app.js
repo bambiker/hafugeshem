@@ -818,7 +818,7 @@ async function init() {
   setInterval(update, 60000);
   window.addEventListener("resize", update);
   // fetch newer radar data while the page stays open, and when coming back to it
-  setInterval(() => { if (!document.hidden) refreshData(); }, 2 * 60000);
+  setInterval(() => { if (!document.hidden) refreshData(); }, 60000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshData(); });
 }
 
@@ -836,7 +836,7 @@ async function refreshData() {
   if (refreshing || !META) return;
   refreshing = true;
   try {
-    const meta = await (await fetch("data/nowcast.json", { cache: "no-store" })).json();
+    const meta = await (await fetch("data/nowcast.json", { cache: "no-cache" })).json();     // a short "not changed" answer when there is nothing new
     const lastOld = META.frames[META.frames.length - 1].time, lastNew = meta.frames[meta.frames.length - 1].time;
     if (lastNew === lastOld) return;
     // all the frames again: each build corrects their amounts anew (colour levels are the same in every build)

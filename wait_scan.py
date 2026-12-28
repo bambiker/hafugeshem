@@ -1,9 +1,9 @@
 """Wait (a little) for a radar scan newer than the one the live site shows, so a build publishes it at once.
 
-Builds start every 5 minutes (cron-job.org, at minutes 0, 5, 10...). A scan named HH:M0 reaches the IMS data
-site 1-6 minutes later (median ~2.5; raw_lag.py, Dec 2026), so without waiting it can sit there until the next
-build. Here a build that is ready
-checks the data site every 30 seconds, for at most MAX_WAIT, and goes on as soon as a newer scan is up.
+A scan named HH:M0 reaches the IMS data site 1-6 minutes later (median ~2.5; raw_lag.py, Dec 2026). Each run starts
+the next one when it ends (pages.yml), so there is always a run here, ready, when the scan comes: it checks the data
+site every few seconds, for at most MAX_WAIT, and goes on as soon as a newer scan is up. (cron-job.org also starts a
+run every 5 minutes, which restarts the chain if it ever breaks.)
 It waits only when the next scan is due within that time, not when the radar is off (no scan in the last
 20 minutes) or when it cannot tell what the site shows. It never fails the build: any error ends the wait.
 """
@@ -12,8 +12,8 @@ from datetime import datetime, timedelta
 import imsdata
 
 SITE = "https://bambiker.github.io/hafugeshem/data/nowcast.json"
-MAX_WAIT = int(os.environ.get("MAX_WAIT", 180))   # seconds; a whole run then takes about 5 minutes
-STEP = 30
+MAX_WAIT = int(os.environ.get("MAX_WAIT", 270))   # seconds
+STEP = 8       # between checks; the listing itself takes 4-5 seconds
 EARLIEST = timedelta(minutes=1)   # a scan is hardly ever up sooner than this after the time in its name
 
 
@@ -37,6 +37,9 @@ def main():
         now = datetime.now(imsdata.IL).replace(tzinfo=None)
         waited = int(time.time() - start)
         if newest > shown:
+            if os.environ.get("LISTING_FILE"):
+                with open(os.environ["LISTING_FILE"], "w", encoding="utf-8") as fh:
+                    fh.write(imsdata.LAST_HTML)
             return print(f"new scan {newest:%H:%M} (site shows {shown:%H:%M}) after {waited}s")
         if now - newest > timedelta(minutes=20):
             return print(f"radar seems off (newest scan {newest:%H:%M}); not waiting")

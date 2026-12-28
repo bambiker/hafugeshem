@@ -51,10 +51,14 @@ def listing(tries=3):
     """{local time: file name} of every PPI file on the site (about a month). An empty or failed listing is
     tried again (once it came back empty while the site was busy, and the build fell back to the slower source)."""
     import time
+    global LAST_HTML
+    keep = os.environ.get("LISTING_FILE")   # the page that wait_scan.py has just read: no need to ask for it again
+    if keep and os.path.exists(keep) and time.time() - os.path.getmtime(keep) < 20:
+        LAST_HTML = open(keep, encoding="utf-8").read()
+        return {scan_time(name): name for name in set(re.findall(r"iltlv\.\d{14}\.PPI\.\d+\.h5", LAST_HTML))}
     for k in range(tries):
         try:
             html = _curl(RAW, timeout=90).decode("utf-8", "replace")
-            global LAST_HTML
             LAST_HTML = html                    # the volume files (PVOL) are in the same listing
             out = {scan_time(name): name for name in set(re.findall(r"iltlv\.\d{14}\.PPI\.\d+\.h5", html))}
             if out or k == tries - 1:
