@@ -101,7 +101,7 @@ print(f"radar source: {source}, {len(sources)} frames, newest {newest}")
 
 
 # ---------------- verification (verify.py) ----------------
-from verify import LEADS, KEYS, zero, sample_many, box_mean, verify_each, summarise, load_stats, DL
+from verify import LEADS, KEYS, zero, sample_many, box_mean, verify_each, summarise, load_stats, load_land, merge_days, DL
 ARCHIVE_WET_FRAC = 0.001                    # the rule train_dl.py uses to skip dry origins
 from verify import SMOOTH_FRAMES, SMOOTH_PASSES
 
@@ -115,6 +115,8 @@ def record_stats(d, per_origin, days, state):
     new = sorted(t for t, c in per_origin.items() if c["complete"] and (last is None or t > last))
     if not new:
         return False
+    d = os.path.join(d, "land"); os.makedirs(d, exist_ok=True)
+    state.setdefault("first_origin", new[0].strftime(TFMT))      # the backfill scores what came before
     touched = set()
     for t in new:
         day = t.strftime("%Y-%m-%d")
@@ -138,12 +140,12 @@ def record_stats(d, per_origin, days, state):
         json.dump(state, fh, indent=1); fh.write("\n")
     if not os.path.exists(os.path.join(d, "README.md")):
         with open(os.path.join(d, "README.md"), "w") as fh:
-            fh.write("# stats\n\nWritten by the site build (build.py). Per day, per lead time (5..60 min): "
+            fh.write("# Success rates on land\n\nWritten by the site build (build.py). Per day, per lead time (5..60 min): "
                      "[hits, misses, false alarms] for the forecast (adv) and for persistence (per).\n")
     return True
 
 
-def period_stats(days):
+def period_stats(days, land=True):
     today = now_il.strftime("%Y-%m-%d")
     week_from = (now_il - timedelta(days=6)).strftime("%Y-%m-%d")
     pick = lambda pred: [v for k, v in days.items() if pred(k)]
@@ -152,7 +154,7 @@ def period_stats(days):
     for key, pred, frm in (("today", lambda k: k == today, today), ("week", lambda k: k >= week_from, week_from),
                            ("all", lambda k: True, first)):
         g = pick(pred)
-        res[key] = summarise(g, frm, today, sum(x["forecasts"] for x in g)) if g else None
+        res[key] = summarise(g, frm, today, sum(x["forecasts"] for x in g), land) if g else None
     return res
 
 
@@ -179,7 +181,7 @@ def prune_cache(keep):
 
 
 # ---------------- build ----------------
-days, state = load_stats(stats_dir) if stats_dir else ({}, {})
+live_days, old_days, state = load_land(stats_dir) if stats_dir else ({}, {}, {})
 meta = {"built_utc": built_utc, "radar_active": radar_active, "radar_source": source}
 
 if radar_active:
@@ -313,7 +315,7 @@ if radar_active:
             json.dump({"made_il": now_il.strftime(TFMT), "recent": meta["verification"]}, fh)
     step("success rates" + (" (from the previous run)" if done else ""))
     if stats_dir and not done:
-        changed = record_stats(stats_dir, per_origin, days, state)
+        changed = record_stats(stats_dir, per_origin, live_days, state)
         print("stats:", "updated" if changed else "unchanged", state.get("last_origin"))
 
     h, w = fields[-1][1].shape
@@ -339,6 +341,7 @@ else:
     meta["radar_last"] = newest.strftime(TFMT) if newest else None
     print(f"built {out}: radar is off (flag={flag_on}, newest frame={newest})")
 
-meta["stats"] = period_stats(days)
+# until the past days are scored on land too, the record of the whole map is shown
+meta["stats"] = period_stats(merge_days(live_days, old_days)) if old_days else period_stats(load_stats(stats_dir)[0] if stats_dir else {}, False)
 with open(os.path.join(out, "data", "nowcast.json"), "w") as fh:
     json.dump(meta, fh, separators=(",", ":"))

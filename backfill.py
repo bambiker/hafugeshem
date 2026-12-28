@@ -12,7 +12,7 @@ Frames are read lazily (a month of 940x940 frames does not fit in memory). With 
 past, ECMWF comes from Open-Meteo's historical forecast archive (see nwp.history). The learned model is left
 out: it is trained on these same days.
 """
-import argparse, bisect, glob, json, os, sys, time
+import argparse, bisect, glob, json, os, pickle, sys, time
 from datetime import datetime, timedelta
 import numpy as np
 from PIL import Image
@@ -74,6 +74,8 @@ def main():
     ap.add_argument("--fold-models", help="folder of train_dl.py --save-folds: score the learned forecast too, each moment "
                                           "with the network that was not trained on it")
     ap.add_argument("--learned-from", default="2026-12-14", help="with --fold-models: first day to score it")
+    ap.add_argument("--snapshots", help="pickled list of ECMWF snapshots to use instead of asking Open-Meteo")
+    ap.add_argument("--until", help="score only origins before this time (the live record's first_origin), YYYY-MM-DDTHH:MM:SS")
     ap.add_argument("--days", help="score only these days (comma separated); other days in the files are kept")
     args = ap.parse_args()
     src = sources(args)
@@ -118,6 +120,8 @@ def main():
     first_live = args.before or min(live_days or ["9999"])
     print("scoring days before", first_live)
     verify.DL.ok = False                                     # trained on these days: no fair score
+    LIVE = verify.dl.Model()
+    live_to = datetime.strptime(json.loads(LIVE.info)["to"], "%Y-%m-%d %H:%M") if LIVE.ok and LIVE.info else datetime.max
     folds = []                                               # [(sorted held-out times, network)]
     for p in sorted(glob.glob(os.path.join(args.fold_models, "fold*.npz"))) if args.fold_models else []:
         mdl = verify.dl.Model(p)
@@ -125,14 +129,20 @@ def main():
     def unseen(t):
         """The network trained without the rainy period around t (its held-out moments are the nearest), or none."""
         gap, _, mdl = min((min(abs(t - h) for h in held), i, mdl) for i, (held, mdl) in enumerate(folds))
-        return mdl if gap <= timedelta(hours=2) else None
+        if gap <= timedelta(hours=2):
+            return mdl
+        return LIVE if LIVE.ok and t > live_to else None      # days after the live model's training: unseen by it too
     # origins: frames before the live record whose next hour or last half hour has rain, in runs of 18
     # days of the live record are scored too, into overlap-YYYY-MM.json (not read by the site), to check that
     # the replay gives the same numbers as the live build did
     only_days = set(args.days.split(",")) if args.days else None
     origins = [t for t in times if near(t, timedelta(minutes=60)) and (not only_days or t.strftime("%Y-%m-%d") in only_days)]
+    if args.until:
+        origins = [t for t in origins if t < datetime.fromisoformat(args.until)]
     snaps = []
-    if not args.no_ecmwf:
+    if args.snapshots:
+        snaps = pickle.load(open(args.snapshots, "rb"))
+    elif not args.no_ecmwf:
         try:
             snaps = [nwp.history(min(times).strftime("%Y-%m-%d"), max(times).strftime("%Y-%m-%d"))]
             print("ECMWF archive:", len(snaps[0]["times"]), "hours")
@@ -156,7 +166,7 @@ def main():
         learned = unseen(group[0]) if folds and group[0].strftime("%Y-%m-%d") >= args.learned_from else None
         if folds:
             verify.DL = learned or type("Off", (), {"ok": False})()
-        res = verify.verify_each(allf, snaps, only=set(group))
+        res = verify.verify_each(allf, snaps, only=set(group), lean=True)
         for t0, c in res.items():
             if not c["complete"]:
                 continue
@@ -165,7 +175,7 @@ def main():
             if c.get("has_nwp"):
                 e["nwp_forecasts"] = e.get("nwp_forecasts", 0) + 1
             for key in verify.KEYS:
-                if key in ("dl", "g_dl") and learned is None:
+                if key not in c or (key in ("dl", "g_dl") and learned is None):
                     continue
                 e.setdefault(key, verify.zero())
                 for i in range(len(verify.LEADS)):
