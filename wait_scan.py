@@ -18,7 +18,9 @@ EARLIEST = timedelta(minutes=1)   # a scan is hardly ever up sooner than this af
 
 
 def live_last():
-    with urllib.request.urlopen(f"{SITE}?t={int(time.time())}", timeout=20) as r:
+    n = 1 + int(time.time() / 60) % 127      # another spelling of the address every minute: no cached copy (index.html)
+    name = "".join(f"%{ord(c):x}" if n >> i & 1 else c for i, c in enumerate("nowcast"))
+    with urllib.request.urlopen(SITE.replace("nowcast", name), timeout=20) as r:
         meta = json.load(r)
     return max(datetime.fromisoformat(f["time"]) for f in meta["frames"])
 

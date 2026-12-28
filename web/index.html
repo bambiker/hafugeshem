@@ -4,7 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script>
-  window.firstData = fetch("data/nowcast.json", { cache: "no-store" });   // the forecast first: asked for before the scripts arrive
+  // GitHub's edge servers may keep a copy of an address for 10 minutes and ignore "?t=...", so two phones could see
+  // different radar times. The same file name, with other letters percent-encoded every minute, is a new address to them.
+  window.dataUrl = () => {
+    const n = 1 + Math.floor(Date.now() / 60000) % 127;
+    return "data/" + [..."nowcast"].map((c, i) => n >> i & 1 ? "%" + c.charCodeAt(0).toString(16) : c).join("") + ".json";
+  };
+  window.firstData = fetch(dataUrl(), { cache: "no-store" });   // the forecast first: asked for before the scripts arrive
   window.firstData.catch(() => {});
   // the visit counter waits for the answer (app.js calls this), or 4 seconds
   window.loadStats = function () {
