@@ -164,8 +164,10 @@
   .mapcard { padding:14px; }
   .side { display:flex; flex-direction:column; gap:16px; min-width:0; }
   @media (max-width:880px) { .side { gap:12px; } }
-  .maphead { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:2px 4px 10px; flex-wrap:wrap; }
-  #frameinfo { font-size:13px; font-weight:600; padding:4px 10px; border-radius:999px; background:#f1f5f9; }
+  .maphead { margin:2px 4px 10px; }
+  /* always a line of its own, one line high: the text changes with every step of the slider and must not move the map */
+  #frameinfo { display:block; box-sizing:border-box; width:min(100%, 290px); height:28px; line-height:20px; margin:8px auto 0; text-align:center; white-space:nowrap; overflow:hidden;
+    font-variant-numeric:tabular-nums; font-size:13px; font-weight:600; padding:4px 6px; border-radius:999px; background:#f1f5f9; }
   #frameinfo.fc { background:#f3e8ff; color:#5b21b6; }
   #map { height:min(58vh,540px); border-radius:14px; }
   .maphint-overlay { position:absolute; inset:0; z-index:1000; display:grid; place-items:center; pointer-events:none;

@@ -621,7 +621,7 @@ function showFrame(i) {
   document.getElementById("slider").value = i;
   const info = document.getElementById("frameinfo");
   const ago = FRAMES[FRAMES.length - 1].time - f.time;
-  info.textContent = f.fc && Math.abs(f.time - nowIsrael()) <= 2.5 ? `🔮 עכשיו (הערכה) · ${hhmm(f.time)} · המכ"ם האחרון מ־${hhmm(FRAMES[FRAMES.length - 1].time)}` :
+  info.textContent = f.fc && Math.abs(f.time - nowIsrael()) <= 2.5 ? `🔮 עכשיו (הערכה) · ${hhmm(f.time)} · מכ"ם מ־${hhmm(FRAMES[FRAMES.length - 1].time)}` :
     f.fc ? `🔮 תחזית · ${hhmm(f.time)} (+${f.fc} דק')` : ago ? `⏪ לפני ${ago} דק' · ${hhmm(f.time)}` : `📡 המכ"ם האחרון · ${hhmm(f.time)}`;
   info.className = f.fc ? "fc" : "";
   if (was && !was.fc && f.fc && Math.abs(f.time - nowIsrael()) > 2.5) { info.textContent = `🔮 מכאן תחזית · ${hhmm(f.time)} (+${f.fc} דק')`; pulse(); }
