@@ -32,6 +32,7 @@ jobs:
           case "$MODE" in
             study) $run ;;
             regions) $run --regions ;;
+            drizzle) $run --drizzle ;;
             frozen)
               git clone --quiet --depth 1 --branch calibration "$url" cal
               $run --frozen cal/calib.npz ;;

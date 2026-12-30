@@ -9,6 +9,7 @@ and stations it was not fitted on. Prints totals only.
 --train FILE: fit the calibration on all the days, for every 10 minutes ahead, and save it (calib.py), with its result
 by distance, height and strength on days and stations it was not fitted on.
 --frozen FILE: judge a saved calibration and the site's network (model/dl.npz) on days neither has seen.
+--drizzle: when the site says dry, how often do the gauges get rain, by how close the chance was to the limit?
 --regions: does it hold where there are no gauges? Each region is judged by a calibration that saw none of its stations.
   python gauge_forecast_ml.py --archive DIR [--archive DIR2] --from 2026-11-17 --to 2026-12-17"""
 import argparse, glob, json, os, time
@@ -25,7 +26,7 @@ G = F = ST = TERR = FOLDS = None
 QS = sorted({q for L in LEADS for q in (L - 10, L - 5) if q})
 MOVED = ["m1", "m2", "m5", "m15", "wet15", "now"]
 NET = ["p1", "p2", "q1", "q2", "r2"]
-NAMES = MOVED + NET + ["km", "height", "lead", "gauge", "radar", "thr", "station", "day"]
+NAMES = MOVED + NET + ["km", "height", "lead", "gauge", "radar", "thr", "station", "day", "minute"]
 I = {k: i for i, k in enumerate(NAMES)}
 
 
@@ -56,7 +57,7 @@ def day(d):
             fut = np.maximum(pick(ndimage.uniform_filter(F[t0 + a * five / 5], 3), xs, ys), pick(ndimage.uniform_filter(F[t0 + b * five / 5], 3), xs, ys))
             full = lambda v: np.full(n_, v, float)
             rows.append(np.c_[pick(b3, *pos[a]), pick(b3, *pos[b]), pick(b9, *pos[b]), pick(b25, *pos[b]), pick(w25, *pos[b]), pick(b3, xs, ys),
-                              pa[0], P[b][0], pa[1], P[b][1], P[b][2], km, height, full(L), g[L], fut, full(mdl.thr[b]), np.arange(n_), full(d.toordinal())].astype(np.float32))
+                              pa[0], P[b][0], pa[1], P[b][1], P[b][2], km, height, full(L), g[L], fut, full(mdl.thr[b]), np.arange(n_), full(d.toordinal()), full(k)].astype(np.float32))
     print(f"{d} done", flush=True)
     return np.concatenate(rows) if rows else np.zeros((0, len(NAMES)), np.float32)
 
@@ -139,6 +140,27 @@ def best(p, wet):
     return max(lims, key=lambda t: sc(p >= t, wet))
 
 
+def drizzle(D):
+    """The site says dry: how often was it wet at the gauge, by the largest chance / limit and by rain on the radar nearby."""
+    D = D[~np.isnan(D[:, I["gauge"]])]
+    r = np.maximum(D[:, I["p1"]], D[:, I["p2"]]) / D[:, I["thr"]]; r0 = np.where(D[:, I["lead"]] == 10, np.where(D[:, I["p1"]] > .5, 1, D[:, I["p2"]] / D[:, I["thr"]]), r)
+    wet = D[:, I["gauge"]] >= WET; near = D[:, I["m15"]] > 0; B = [0, .02, .05, .1, .15, .2, .3, .4, .5, .65, .8, 1]
+    def table(name, r, wet, near):
+        dry = r < 1; print(f"\n{name}: {len(r)} cases, site dry {dry.sum()}, of them wet {wet[dry].sum()} ({100 * wet[dry].mean():.1f}%)\nchance/limit   share of dry  wet %   | no rain within ~5 km: share, wet % | rain near: share, wet %")
+        for a, b in zip(B, B[1:]):
+            c = [dry & (r >= a) & (r < b) & k for k in (np.ones(len(r), bool), ~near, near)]
+            print(f"{a:4.2f}-{b:4.2f}      " + " | ".join(f"{100 * k.sum() / dry.sum():6.1f} {100 * wet[k].mean() if k.any() else float('nan'):6.1f}" for k in c))
+        for t in (.1, .15, .2, .3, .4, .5):
+            for nm, k in (("chance", dry & (r >= t)), ("chance or rain near", dry & ((r >= t) | near))):
+                o = dry & ~k; print(f"  maybe drizzle from {t:.2f} ({nm}): said {100 * k.sum() / dry.sum():.1f}% of dry, wet then {100 * wet[k].mean():.1f}%; plain dry: wet {100 * wet[o].mean():.2f}%, rain still missed {100 * (o & wet).sum() / max(1, wet.sum()):.1f}% (was {100 * (dry & wet).sum() / max(1, wet.sum()):.1f}%)")
+    for L in (10, 30, 60):
+        k = D[:, I["lead"]] == L; table(f"{L} MINUTES AHEAD", r0[k], wet[k], near[k])
+    key = (D[:, I["day"]].astype(np.int64) * 1440 + D[:, I["minute"]].astype(np.int64)) * 1000 + D[:, I["station"]].astype(np.int64)
+    _, inv, n_ = np.unique(key, return_inverse=True, return_counts=True); R = np.zeros(len(n_)); np.maximum.at(R, inv, r0)
+    W, N = np.zeros(len(n_), bool), np.zeros(len(n_), bool); np.logical_or.at(W, inv, wet); np.logical_or.at(N, inv, near); f = n_ == len(LEADS)
+    table("ANY TIME IN THE COMING HOUR", R[f], W[f], N[f])
+
+
 REGIONS = ("north", "south", "coast and lowland", "hills and Jordan valley")
 
 
@@ -205,8 +227,8 @@ def study(D):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--archive", action="append"); ap.add_argument("--from", dest="d0"); ap.add_argument("--to", dest="d1")
-    ap.add_argument("--regions", action="store_true"); ap.add_argument("--train"); ap.add_argument("--frozen"); ap.add_argument("--origin", type=int, default=ORIGIN); ap.add_argument("--fake", action="store_true", help="test without the gauge API"); a = ap.parse_args()
-    if a.train or a.frozen:
+    ap.add_argument("--drizzle", action="store_true"); ap.add_argument("--regions", action="store_true"); ap.add_argument("--train"); ap.add_argument("--frozen"); ap.add_argument("--origin", type=int, default=ORIGIN); ap.add_argument("--fake", action="store_true", help="test without the gauge API"); a = ap.parse_args()
+    if a.train or a.frozen or a.drizzle:
         LEADS = (10, 20, 30, 40, 50, 60); QS = sorted({q for L in LEADS for q in (L - 10, L - 5) if q})
     ORIGIN = a.origin; d0, d1 = date.fromisoformat(a.d0), date.fromisoformat(a.d1); here = os.path.dirname(os.path.abspath(__file__))
     F = gc.Frames(a.archive); TERR = np.load(os.path.join(here, "model", "terrain.npz"))["height"]; FOLDS = []
@@ -232,4 +254,4 @@ if __name__ == "__main__":
         if sum(1 for v in G.values() if v) < gc.MIN_ANSWERED * len(ST): raise SystemExit("too few stations answered")
     t1 = time.time()
     with Pool(min(4, os.cpu_count() or 1)) as p: D = np.concatenate(p.map(day, days, chunksize=1))
-    print(f"table {D.shape} ({time.time() - t1:.0f}s)", flush=True); train(D, a.train) if a.train else frozen(D, a.frozen) if a.frozen else regions(D) if a.regions else study(D)
+    print(f"table {D.shape} ({time.time() - t1:.0f}s)", flush=True); train(D, a.train) if a.train else frozen(D, a.frozen) if a.frozen else drizzle(D) if a.drizzle else regions(D) if a.regions else study(D)
