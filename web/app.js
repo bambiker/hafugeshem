@@ -244,7 +244,12 @@ function dayPart(t, now) {   // "היום בערב", "מחר בבוקר", "יו�
   const part = h < 5 ? "לפנות בוקר" : h < 11 ? "בבוקר" : h < 16 ? "בצהריים" : h < 18 ? "אחה\"צ" : h < 21 ? "בערב" : "בלילה";
   if (days <= 0) return h >= 21 ? "הלילה" : "היום " + part;
   if (days === 1) return "מחר " + part;
-  return "יום " + ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"][d.getUTCDay()] + " " + part;
+  return "יום " + ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"][d.getUTCDay()] + (days >= 5 ? " הבא " : " ") + part;   // on a Wednesday, "Tuesday" alone sounds like yesterday
+}
+// the same inside a sentence, with the date when it is two days ahead or more: "ביום שלישי הבא בערב (5/1)"
+function onDay(t, now) {
+  const d = new Date(t * 60000);
+  return dayPart(t, now).replace(/^יום/, "ביום") + (Math.floor(t / 1440) - Math.floor(now / 1440) >= 2 ? ` (${d.getUTCDate()}/${d.getUTCMonth() + 1})` : "");
 }
 function dryVerdict(now, p) {
   const base = { state: "dry", label: "☀️ יבש עכשיו" }, n = nextRain(p, now);
@@ -256,10 +261,10 @@ function dryVerdict(now, p) {
   if (n.soon) return { ...base, label: `🌤️ יבש עכשיו · ייתכן ${what} בהמשך`, big: "אולי בשעות הקרובות",
                        detail: clear + `ייתכן ${what} אחרי זה, אז כדאי להציץ פה שוב ☂️`,
                        sentence: `יבש בשעה וחצי הקרובות. ייתכן ${what} אחרי זה` };
-  const when = dayPart(n.t, now), at = when.replace(/^יום/, "ביום");
+  const when = dayPart(n.t, now), at = onDay(n.t, now);
   return { ...base, label: `☀️ יבש עכשיו · ה${what} הבא`, big: when,
            detail: clear + `ה${what} הבא צפוי להתחיל ${at}` + (n.t - now < 1440 ? `, בערך ב־${hhmm(n.t)}` : "") +
-             (n.before === null ? " 😎" : `. ייתכן טפטוף קל כבר ${dayPart(n.before, now).replace(/^יום/, "ביום")} ☂️`),
+             (n.before === null ? " 😎" : `. ייתכן טפטוף קל כבר ${onDay(n.before, now)} ☂️`),
            sentence: `יבש עכשיו. ה${what} הבא צפוי ${at}` };
 }
 
