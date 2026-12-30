@@ -244,7 +244,10 @@ function dayPart(t, now) {   // "היום בערב", "מחר בבוקר", "יו�
   const part = h < 5 ? "לפנות בוקר" : h < 11 ? "בבוקר" : h < 16 ? "בצהריים" : h < 18 ? "אחה\"צ" : h < 21 ? "בערב" : "בלילה";
   if (days <= 0) return h >= 21 ? "הלילה" : "היום " + part;
   if (days === 1) return "מחר " + part;
-  return "יום " + ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"][d.getUTCDay()] + (days >= 5 ? " הבא " : " ") + part;   // on a Wednesday, "Tuesday" alone sounds like yesterday
+  // "next" when a Saturday is passed on the way (on a Sunday, Friday is this Friday) and the same day last week is nearer
+  // than the coming one (on a Wednesday, "Tuesday" alone sounds like yesterday; on a Friday, "Sunday" is clear)
+  const next = days >= 4 && (days >= 7 || d.getUTCDay() < new Date(now * 60000).getUTCDay());
+  return "יום " + ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"][d.getUTCDay()] + (next ? " הבא " : " ") + part;
 }
 // the same inside a sentence, with the date when it is two days ahead or more: "ביום שלישי הבא בערב (5/1)"
 function onDay(t, now) {
