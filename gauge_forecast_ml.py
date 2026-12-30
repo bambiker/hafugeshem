@@ -9,6 +9,7 @@ and stations it was not fitted on. Prints totals only.
 --train FILE: fit the calibration on all the days, for every 10 minutes ahead, and save it (calib.py), with its result
 by distance, height and strength on days and stations it was not fitted on.
 --frozen FILE: judge a saved calibration and the site's network (model/dl.npz) on days neither has seen.
+--regions: does it hold where there are no gauges? Each region is judged by a calibration that saw none of its stations.
   python gauge_forecast_ml.py --archive DIR [--archive DIR2] --from 2026-11-17 --to 2026-12-17"""
 import argparse, glob, json, os, time
 from datetime import date, datetime, timedelta
@@ -138,6 +139,41 @@ def best(p, wet):
     return max(lims, key=lambda t: sc(p >= t, wet))
 
 
+REGIONS = ("north", "south", "coast and lowland", "hills and Jordan valley")
+
+
+def region(lat, lon): return 0 if lat >= 32.4 else 1 if lat < 31.5 else 2 if lon < 35.0 else 3
+
+
+def regions(D):
+    """Calibrations that never saw the day they are judged on, nor: the station / anything in its region. Scores also with
+    every station weighted by how alone it is, so that places crowded with gauges do not decide for the whole country."""
+    la, lo = np.array([s["lat"] for s in ST]), np.array([s["lon"] for s in ST])
+    d2 = ((la[:, None] - la) * 110.6) ** 2 + ((lo[:, None] - lo) * 111.3 * np.cos(np.radians(32))) ** 2
+    alone = 1 / np.exp(-d2 / 2 / 15 ** 2).sum(1); rg = np.array([region(a, b) for a, b in zip(la, lo)])
+    print("stations by region:", {r: int((rg == i).sum()) for i, r in enumerate(REGIONS)})
+    near = np.sqrt(np.where(rg[:, None] == rg, np.inf, d2).min(1)); print(f"km to the nearest station of another region: median {np.median(near):.0f}")
+    wsc = lambda s_, w_, u: 100 * u[s_ & w_].sum() / max(1e-9, u[s_ | w_].sum())
+    for L in LEADS:
+        X, wet, site = cases(D, L); st = X[:, I["station"]].astype(int); u, r = alone[st], rg[st]; dy = X[:, I["day"]]; days = np.unique(dy)
+        w = np.array([wet[dy == d].sum() for d in days]); cum = (np.cumsum(w) - w / 2) / max(1, w.sum()); db = np.array([min(4, int(c * 5)) for c in cum])[np.searchsorted(days, dy)]
+        plain = [c for c in COLS if c not in ("km", "height")]; say = {"site now": site}
+        for nm, grp, cols in (("station unseen", st % GROUPS, COLS), ("region unseen", r, COLS), ("region unseen, no km/height", r, plain)):
+            y = say[nm] = np.zeros(len(X), bool)
+            for b in range(5):
+                for q in range(4):
+                    tr, te = (db != b) & (grp != q), (db == b) & (grp == q)
+                    if not te.any(): continue
+                    v = next(v for j in range(1, 5) if wet[v := tr & (db == (b + j) % 5)].any()); t2 = tr & ~v
+                    lim = best(fit(X, X[:, I["gauge"]], t2, v, cols, "rain"), wet[v]); y[te] = fit(X, X[:, I["gauge"]], tr, te, cols, "rain") >= lim
+        print(f"\n{L} MINUTES AHEAD: {wet.sum()} wet cases; score against the gauges\n{'':30s}  all  even | " + " | ".join(REGIONS) + "   || false alarms | stations better than the site")
+        for nm, s_ in say.items():
+            b_ = [sc(s_[st == i], wet[st == i]) - sc(site[st == i], wet[st == i]) for i in range(len(ST)) if wet[st == i].sum() >= 20]
+            print(f"{nm:30s} {sc(s_, wet):5.1f} {wsc(s_, wet, u):5.1f} | " + " ".join(f"{sc(s_[r == i], wet[r == i]):5.1f}" for i in range(4)) +
+                  f" || {100 * (s_ & ~wet).sum() / max(1, s_.sum()):5.1f} | {sum(x > 0 for x in b_)}/{len(b_)}", flush=True)
+        print("wet cases by region:", [int(wet[r == i].sum()) for i in range(4)])
+
+
 def study(D):
     for L in LEADS:
         X = D[(D[:, I["lead"]] == L) & ~np.isnan(D[:, I["gauge"]])]
@@ -169,7 +205,7 @@ def study(D):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--archive", action="append"); ap.add_argument("--from", dest="d0"); ap.add_argument("--to", dest="d1")
-    ap.add_argument("--train"); ap.add_argument("--frozen"); ap.add_argument("--origin", type=int, default=ORIGIN); ap.add_argument("--fake", action="store_true", help="test without the gauge API"); a = ap.parse_args()
+    ap.add_argument("--regions", action="store_true"); ap.add_argument("--train"); ap.add_argument("--frozen"); ap.add_argument("--origin", type=int, default=ORIGIN); ap.add_argument("--fake", action="store_true", help="test without the gauge API"); a = ap.parse_args()
     if a.train or a.frozen:
         LEADS = (10, 20, 30, 40, 50, 60); QS = sorted({q for L in LEADS for q in (L - 10, L - 5) if q})
     ORIGIN = a.origin; d0, d1 = date.fromisoformat(a.d0), date.fromisoformat(a.d1); here = os.path.dirname(os.path.abspath(__file__))
@@ -180,6 +216,7 @@ if __name__ == "__main__":
     days = [d0 + timedelta(days=k) for k in range((d1 - d0).days + 1)]; days = [d for d in days if any(t.date() == d for t in F.path)]
     if a.fake:
         rg = np.random.default_rng(0); ST = [{"id": i, "px": rg.uniform(380, 560), "py": rg.uniform(300, 640), "km": rg.uniform(5, 140)} for i in range(60)]; G = {i: {} for i in range(60)}
+        for s in ST: s["lat"], s["lon"] = 33.3 - (s["py"] - 300) / 110, 34.3 + (s["px"] - 380) / 120
         for t in F.path:
             if t.date() in days and t.minute % 10 == 0 and t - five in F and t - 2 * five in F:
                 f = (F[t - five] + F[t - 2 * five]) / 2
@@ -195,4 +232,4 @@ if __name__ == "__main__":
         if sum(1 for v in G.values() if v) < gc.MIN_ANSWERED * len(ST): raise SystemExit("too few stations answered")
     t1 = time.time()
     with Pool(min(4, os.cpu_count() or 1)) as p: D = np.concatenate(p.map(day, days, chunksize=1))
-    print(f"table {D.shape} ({time.time() - t1:.0f}s)", flush=True); train(D, a.train) if a.train else frozen(D, a.frozen) if a.frozen else study(D)
+    print(f"table {D.shape} ({time.time() - t1:.0f}s)", flush=True); train(D, a.train) if a.train else frozen(D, a.frozen) if a.frozen else regions(D) if a.regions else study(D)

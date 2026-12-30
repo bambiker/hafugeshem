@@ -5,7 +5,7 @@ on:
     inputs:
       from: { default: "2026-11-17" }
       to: { default: "2026-12-17" }
-      mode: { default: "study", description: "study / train (fit and save on the calibration branch) / frozen (judge the saved one on new days)" }
+      mode: { default: "study", description: "study / train (fit and save on the calibration branch) / frozen (judge the saved one on new days) / regions (judge it where it saw no gauges)" }
 permissions:
   contents: write
 jobs:
@@ -31,6 +31,7 @@ jobs:
           run="python gauge_forecast_ml.py --archive arch_live --archive arch_hybrid --from $D0 --to $D1"
           case "$MODE" in
             study) $run ;;
+            regions) $run --regions ;;
             frozen)
               git clone --quiet --depth 1 --branch calibration "$url" cal
               $run --frozen cal/calib.npz ;;
