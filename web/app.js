@@ -18,10 +18,16 @@ function savedPoint() {
   } catch (e) {}
   return { lat: TEL_AVIV[0], lon: TEL_AVIV[1], name: "תל אביב" };
 }
-// the last place was picked on the map (the children's, say), not the user's own location: the next visit opens there
-function pickedPlace() {
-  try { const p = JSON.parse(localStorage.getItem("point")); return !!p && isFinite(p.lat) && isFinite(p.lon) && !/^המיקום שלי/.test(p.name || ""); } catch (e) { return false; }
-}
+// the visit always opens at the user's own location; the last place picked on the map (the children's, say) stays one tap
+// away, with its weather on the button. here: the user's location once known. other: the picked place, kept on the device
+const isMine = p => /^המיקום שלי/.test(p.name || "");
+let here = null, other = null;
+try {
+  other = JSON.parse(localStorage.getItem("other") || "null");
+  if (!localStorage.getItem("other")) { const p = JSON.parse(localStorage.getItem("point")); if (p && !isMine(p)) other = p; }   // picked before this button existed
+  if (!other || !isFinite(other.lat) || !isFinite(other.lon) || !other.name) other = null;
+} catch (e) {}
+function saveOther(p) { other = p && { lat: p.lat, lon: p.lon, name: p.name }; try { localStorage.setItem("other", JSON.stringify(other)); } catch (e) {} }
 function savePoint() { try { localStorage.setItem("point", JSON.stringify(point)); } catch (e) {} }
 let META, FRAMES = [], point = savedPoint();
 let map, overlay, marker, frameIdx = 0, playTimer = null;
@@ -272,7 +278,7 @@ function onDay(t, now) {
   return dayPart(t, now).replace(/^יום/, "ביום") + (Math.floor(t / 1440) - Math.floor(now / 1440) >= 2 ? ` (${d.getUTCDate()}/${d.getUTCMonth() + 1})` : "");
 }
 function dryVerdict(now, p) {
-  const base = { state: "dry", label: "☀️ יבש עכשיו" }, n = nextRain(p, now);
+  const base = { state: "dry", brief: "☀️ יבש", label: "☀️ יבש עכשיו" }, n = nextRain(p, now);
   if (!n) return { ...base, big: "שקט באופק", detail: "לא רואים גשם בשעה הקרובה. אפשר לצאת בראש שקט 😎",
                    sentence: "יבש, ולא צפוי גשם בשעה הקרובה" };
   if (n.none) return { ...base, big: "אין גשם באופק", detail: "לא צפוי גשם בימים הקרובים. אפשר לצאת בראש שקט 😎",
@@ -291,12 +297,12 @@ function dryVerdict(now, p) {
 // not "dry": a drizzle is often too weak for the radar, so it may even be falling now
 function drizzleVerdict(now, p) {
   const n = nextRain(p, now), later = n && !n.none && !n.soon && !n.drizzle;
-  return { state: "dry", label: "🌦️ לא צפוי גשם של ממש", big: "ייתכן טפטוף קל",
+  return { state: "dry", brief: "🌦️ אולי טפטוף", label: "🌦️ לא צפוי גשם של ממש", big: "ייתכן טפטוף קל",
            detail: "אולי יטפטף קצת, אז כדאי שתהיה מטרייה בתיק ליתר ביטחון ☂️" + (later ? ` הגשם הבא צפוי להתחיל ${onDay(n.t, now)}.` : ""),
            sentence: "לא צפוי גשם של ממש, אבל ייתכן טפטוף קל" };
 }
 
-function verdict(fc, now) {
+function verdict(fc, now, place = point) {   // brief: a few words for the button of the other place
   const wet = p => p.rain;
   const future = fc.filter(p => p.t >= now - 2);
   if (!future.length)
@@ -312,14 +318,14 @@ function verdict(fc, now) {
     const nowSent = st ? st.rains : "יורד גשם";
     const wetAfter = q => future.find(p => p.t > q.t && wet(p));
     const stop = future.find((p, i) => !wet(p) && wet(future[i - 1]) && !(wetAfter(p) && at(wetAfter(p)) - at(p) < 3));   // a minute or two is no break
-    if (!stop) return { state: "rain", label: nowLabel, big: "אין הפוגה באופק", detail: "נראה שהגשם נשאר איתנו לפחות שעה. מטרייה, מגפיים ותה חם ☕",
+    if (!stop) return { state: "rain", brief: `${st ? st.emoji : "☔"} ${st ? st.word : "גשם"} עכשיו`, label: nowLabel, big: "אין הפוגה באופק", detail: "נראה שהגשם נשאר איתנו לפחות שעה. מטרייה, מגפיים ותה חם ☕",
                         sentence: `${nowSent}, ולא צפויה הפסקה בשעה הקרובה` };
     const back = wetAfter(stop);
     const last = future[future.length - 1];
     const detail = `בערך ב־${hhmm(at(stop))}. ` + (back
       ? `אחר כך יש חלון יבש של כ־${at(back) - at(stop)} דק' (עד ${hhmm(at(back))}) – זה הזמן לצאת 🏃`
       : `ואז יבש לפחות עד ${hhmm(last.t)} 🎉`);
-    return { state: "rain", label: `${nowLabel} · ההפוגה מתקרבת`, big: minsText(inMin(stop)), detail,
+    return { state: "rain", brief: `${st ? st.emoji : "☔"} ${st ? st.word : "גשם"} עכשיו`, label: `${nowLabel} · ההפוגה מתקרבת`, big: minsText(inMin(stop)), detail,
              sentence: `${nowSent}. צפוי להיפסק בעוד כ־${inMin(stop)} דקות (${hhmm(at(stop))})` + (back ? `, וחוזר בערך ב־${hhmm(at(back))}` : "") };
   }
   const next = future.find(p => wet(p));
@@ -329,12 +335,12 @@ function verdict(fc, now) {
   let near = false;
   if (next) { near = true; const i0 = future.indexOf(next);
     for (let j = i0; j < future.length && future[j].rain && future[j].t - next.t <= 20; j++) if (future[j].onPin) near = false; }
-  if (!next) return future.some(p => p.maybe) ? drizzleVerdict(now, point) : dryVerdict(now, point);
-  if (near) return { state: "dry", label: "🌤️ יבש עכשיו · ייתכן גשם באזור", big: minsText(inMin(next)),
+  if (!next) return future.some(p => p.maybe) ? drizzleVerdict(now, place) : dryVerdict(now, place);
+  if (near) return { state: "dry", brief: `🌧️ ${minsText(inMin(next))}`, label: "🌤️ יבש עכשיו · ייתכן גשם באזור", big: minsText(inMin(next)),
            detail: `בערך ב־${hhmm(at(next))} יהיה גשם בסביבה, לא בטוח שבדיוק אצלכם. ` + (inMin(next) >= 15
              ? `יש לכם לפחות ${inMin(next)} דק' יבשות 🏃` : "ליציאה קצרה – עדיף למהר ☂️"),
            sentence: `יבש עכשיו. ייתכן גשם באזור בעוד כ־${inMin(next)} דקות (${hhmm(at(next))})` };
-  return { state: "dry", label: `🌤️ יבש עכשיו · ${coming} בדרך`, big: minsText(inMin(next)),
+  return { state: "dry", brief: `🌧️ ${minsText(inMin(next))}`, label: `🌤️ יבש עכשיו · ${coming} בדרך`, big: minsText(inMin(next)),
            detail: `בערך ב־${hhmm(at(next))}. ` + (inMin(next) >= 15
              ? `יש לכם כ־${inMin(next)} דק' יבשות – אם צריך לצאת, עכשיו זה הזמן 🏃`
              : `נשארו רק כ־${inMin(next)} דק': ליציאה קצרה – רוצו! אחרת עדיף לחכות להפוגה ☕`),
@@ -420,7 +426,7 @@ function showAsk(msg) {
   document.getElementById("ask").hidden = false;
   document.querySelector(".heroGrid").hidden = true;
   document.getElementById("where").textContent = "";
-  document.getElementById("locate").hidden = true;
+  document.getElementById("locate").hidden = true; const box = document.getElementById("there"); if (box) box.hidden = true;
   document.getElementById("askmsg").textContent = msg || "";
   if (marker) marker.setOpacity(0);
 }
@@ -433,6 +439,22 @@ function stopAsking() {
   if (marker) marker.setOpacity(1);
 }
 
+// the two buttons under the place's name: here | the other place and its weather. With no other place, or no known
+// location to switch from, only the location button
+function drawPlaces(now) {
+  const box = document.getElementById("there"); if (!box) return;           // an older page kept by the browser
+  const two = !!(here && other), mine = isMine(point), loc = document.getElementById("locate");
+  loc.textContent = two ? "📍 כאן" : "📍 למיקום שלי";
+  loc.classList.toggle("on", two && mine);
+  box.hidden = !two; box.parentNode.classList.toggle("two", two);
+  if (!two) return;
+  box.classList.toggle("on", !mine);
+  const brief = verdict(forecast(other.lat, other.lon), now, other).brief;
+  document.getElementById("theregoname").textContent = mine ? other.name : point.name;
+  document.getElementById("theregosay").textContent = mine && brief ? ` · ${brief}` : "";
+}
+function goTo(p) { point = p; savePoint(); map.setView([p.lat, p.lon], Math.max(map.getZoom(), 9), { animate: false }); update(); }
+
 function update() {
   if (asking) return;
   const now = nowIsrael(), last = FRAMES[FRAMES.length - 1];
@@ -440,6 +462,7 @@ function update() {
   const v = verdict(fc, now);
   window.lastSentence = v.sentence;
   document.getElementById("where").textContent = point.name;
+  drawPlaces(now);
   document.getElementById("hero").className = "card hero " + v.state;
   document.getElementById("label").textContent = v.label;
   document.getElementById("big").textContent = v.big;
@@ -840,7 +863,11 @@ async function init() {
   document.getElementById("back").onclick = () => step(-1);
   document.getElementById("fwd").onclick = () => step(1);
   sl.addEventListener("pointerdown", () => { if (playTimer) stopPlay(); });
-  document.getElementById("locate").onclick = () => { track("locate"); locateMe(false); };
+  document.getElementById("locate").onclick = () => { track("locate"); if (here && !isMine(point)) { goTo(here); locateMe(true); } else locateMe(false); };
+  if (document.getElementById("there")) {
+  document.getElementById("therego").onclick = () => { track("other_place"); goTo({ ...other }); };
+  document.getElementById("therex").onclick = () => { track("other_place_remove"); saveOther(null); if (here && !isMine(point)) goTo(here); else update(); };
+  }
   setFrames();
   // with location permission already given, wait for the location instead of showing another place first
   let granted = false;
@@ -858,8 +885,7 @@ async function init() {
     document.getElementById("askmsg").textContent = "👇 לחצו על המקום שלכם במפה";
     document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "center" });
   };
-  if (pickedPlace()) update();
-  else if (granted) {
+  if (granted) {
     document.getElementById("where").textContent = "מאתרים…";
     document.getElementById("label").textContent = "🛰️ מחפשים אתכם על המפה…";
     if (!(await locateMe(true))) { if (hasSaved) update(); else showAsk("לא הצלחנו לקבל את המיקום. נסו שוב, או בחרו על המפה 👇"); }
@@ -869,7 +895,14 @@ async function init() {
   window.addEventListener("resize", update);
   // fetch newer radar data while the page stays open, and when coming back to it
   setInterval(() => { if (!document.hidden) refreshData(); }, 60000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshData(); });
+  // back after 10 minutes or more (home to work, with the page left open): a new visit, at the current location
+  let left = 0;
+  document.addEventListener("visibilitychange", async () => {
+    if (document.hidden) { left = Date.now(); return; }
+    refreshData();
+    if (!here || !left || Date.now() - left < 10 * 60000) return;
+    try { if ((await navigator.permissions.query({ name: "geolocation" })).state === "granted") locateMe(true); } catch (e) {}
+  });
 }
 
 let arrowLayer = null, refreshing = false;
@@ -1142,8 +1175,11 @@ async function placeName(lat, lon) {
 function locateMe(auto) {
   return new Promise(resolve => {
     if (!navigator.geolocation) return resolve(false);
+    const from = point;
     navigator.geolocation.getCurrentPosition(p => {
-      point = { lat: p.coords.latitude, lon: p.coords.longitude, name: "המיקום שלי" };
+      here = { lat: p.coords.latitude, lon: p.coords.longitude, name: "המיקום שלי" };
+      if (point !== from) { update(); return resolve(true); }    // another place was picked while waiting: stay there
+      point = here;
       stopAsking();
       map.setView([point.lat, point.lon], 10); update(); nameThePoint(point); resolve(true);
     }, () => { if (!auto) alert("לא הצלחנו לקבל את המיקום. אפשר ללחוץ על המפה במקום 🙂"); resolve(false); },
@@ -1159,6 +1195,7 @@ async function nameThePoint(p) {
   if (p.name === "המיקום שלי") p.name = name ? `המיקום שלי (${name})` : p.name;
   else p.name = name || fallback;
   savePoint();
+  if (!isMine(p)) saveOther(p);
   update();
 }
 

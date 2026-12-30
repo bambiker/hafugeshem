@@ -159,6 +159,14 @@
   #where { font-weight:700; font-size:16px; }
   #where:not(:empty)::before { content:"📍 "; }
   #locate { font-size:13px; padding:5px 12px; background:rgba(255,255,255,.7); }
+  .placebar.two #where { flex:1 0 100%; }                 /* the two buttons always share a row of their own */
+  #locate.on, #there.on { background:#dbeafe; border-color:#60a5fa; font-weight:700; }
+  #there { display:inline-flex; align-items:center; max-width:100%; min-width:0; border:1px solid var(--line,#e2e8f0); border-radius:999px; background:rgba(255,255,255,.7); font-size:13px; }
+  #there[hidden] { display:none; }
+  #there button { background:none; border:0; box-shadow:none; font:inherit; min-width:0; }
+  #therego { display:flex; padding:5px 12px 5px 2px; overflow:hidden; white-space:nowrap; }
+  #theregoname { overflow:hidden; text-overflow:ellipsis; } #theregoname::before { content:"📌 "; } #theregosay { flex:none; white-space:pre; }
+  #therex { flex:none; padding:5px 6px 5px 11px; color:#64748b; }
   .heroGrid { display:block; }
   .heroGrid[hidden], #ask[hidden] { display:none; }
   #label { display:inline-block; font-size:14px; font-weight:600; padding:4px 12px; border-radius:999px; background:rgba(255,255,255,.75); margin-bottom:8px; }
@@ -298,6 +306,7 @@
     <div class="placebar">
       <span id="where"></span>
       <button id="locate">📍 למיקום שלי</button>
+      <span id="there" hidden><button id="therego"><span id="theregoname"></span><span id="theregosay"></span></button><button id="therex" aria-label="הסרת המקום" title="הסרת המקום">✕</button></span>
     </div>
     <div id="ask" hidden>
       <h2>איפה אתם? 📍</h2>
