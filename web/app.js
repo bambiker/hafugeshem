@@ -153,6 +153,17 @@ function wetFrac(frame, x, y, r) {
 const NB_T = m => m <= 15 ? 0.4 : m <= 35 ? 0.3 : 0.2;
 const SHORT_LEAD = 10;
 
+// "maybe a drizzle": no rain expected, but the chance is at least 0.3 of its limit, or the radar has any rain within
+// 12 px (~7 km) of where this place's weather comes from. Against the gauges (17/11-29/12/2026, the coming hour): when
+// neither holds they got rain in 1.7% of the cases, when one does in 27%; "dry" alone was 9% (gauge_forecast_ml.py --drizzle)
+const DRIZZLE_P = 0.3, DRIZZLE_PX = 12, DRIZZLE_MIN = 60;
+function anyRain(frame, x, y, r) {
+  const [w, h] = META.size, xi = Math.round(x), yi = Math.round(y);
+  for (let yy = Math.max(0, yi - r); yy <= Math.min(h - 1, yi + r); yy++)
+    for (let xx = Math.max(0, xi - r); xx <= Math.min(w - 1, xi + r); xx++) if (frame.mm(yy * w + xx) > 0) return true;
+  return false;
+}
+
 function forecast(lat, lon) {
   const last = FRAMES[FRAMES.length - 1];
   let [x, y] = toPx(lat, lon);
@@ -165,9 +176,11 @@ function forecast(lat, lon) {
       // false breaks right at 65 minutes)
       const lastL = LEARN ? LEARN.leads[LEARN.leads.length - 1] : 0;
       const lr = m > 0 ? learnedRain(Math.min(m, lastL), x0, y0) : null;
+      const maybe = m > 0 && m <= DRIZZLE_MIN && !isNaN(r) && ((lr === null ? p / NB_T(m)
+        : learnedP(m, x0, y0) / LEARN.thr[LEARN.leads.indexOf(m)]) >= DRIZZLE_P || anyRain(last, x, y, DRIZZLE_PX));
       if (lr !== null && !isNaN(r)) {
         const shown = lr ? classAmount(Math.max(1, learnedClass(Math.min(m, lastL), x0, y0)), r >= META.rain_mm ? r : wm) : Math.min(r, META.rain_mm * 0.8);
-        out.push({ t: last.time + m, r: shown, p, rain: lr, onPin: lr,
+        out.push({ t: last.time + m, r: shown, p, rain: lr, onPin: lr, maybe,
                    margin: learnedP(Math.min(m, lastL), x0, y0) - LEARN.thr[LEARN.leads.indexOf(Math.min(m, lastL))] });
         const [vx, vy] = motionAt(x, y); x -= vx; y -= vy;
         continue;
@@ -177,7 +190,7 @@ function forecast(lat, lon) {
       // up to 10 minutes the moved radar itself wins (whole month: 61% vs 56% at 5 min), from 15 on the area method
       const rain = m <= SHORT_LEAD ? r >= META.rain_mm : p >= NB_T(m);
       const shown = isNaN(r) ? NaN : rain ? Math.max(r, wm) : Math.min(r, META.rain_mm * 0.8);
-      out.push({ t: last.time + m, r: m === 0 ? r : shown, p, rain, onPin: r >= META.rain_mm });
+      out.push({ t: last.time + m, r: m === 0 ? r : shown, p, rain, maybe, onPin: r >= META.rain_mm });
     }
     const [vx, vy] = motionAt(x, y);   // backward trajectory, one minute per step
     x -= vx; y -= vy;
@@ -271,6 +284,14 @@ function dryVerdict(now, p) {
            sentence: `יבש עכשיו. ה${what} הבא צפוי ${at}` };
 }
 
+// not "dry": a drizzle is often too weak for the radar, so it may even be falling now
+function drizzleVerdict(now, p) {
+  const n = nextRain(p, now), later = n && !n.none && !n.soon && !n.drizzle;
+  return { state: "dry", label: "🌦️ לא צפוי גשם של ממש", big: "ייתכן טפטוף קל",
+           detail: "אולי יטפטף קצת, אז כדאי שתהיה מטרייה בתיק ליתר ביטחון ☂️" + (later ? ` הגשם הבא צפוי להתחיל ${onDay(n.t, now)}.` : ""),
+           sentence: "לא צפוי גשם של ממש, אבל ייתכן טפטוף קל" };
+}
+
 function verdict(fc, now) {
   const wet = p => p.rain;
   const future = fc.filter(p => p.t >= now - 2);
@@ -304,7 +325,7 @@ function verdict(fc, now) {
   let near = false;
   if (next) { near = true; const i0 = future.indexOf(next);
     for (let j = i0; j < future.length && future[j].rain && future[j].t - next.t <= 20; j++) if (future[j].onPin) near = false; }
-  if (!next) return dryVerdict(now, point);
+  if (!next) return future.some(p => p.maybe) ? drizzleVerdict(now, point) : dryVerdict(now, point);
   if (near) return { state: "dry", label: "🌤️ יבש עכשיו · ייתכן גשם באזור", big: minsText(inMin(next)),
            detail: `בערך ב־${hhmm(at(next))} יהיה גשם בסביבה, לא בטוח שבדיוק אצלכם. ` + (inMin(next) >= 15
              ? `יש לכם לפחות ${inMin(next)} דק' יבשות 🏃` : "ליציאה קצרה – עדיף למהר ☂️"),
