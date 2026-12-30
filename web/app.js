@@ -343,6 +343,10 @@ function draw(obs, fc, now) {
   g.fillStyle = "#475569"; g.font = F(600, 11); g.fillText('מ"מ לשעה', 0, 0); g.restore();
   g.save(); g.translate(W - 6, (pad.t + H - pad.b) / 2); g.rotate(-Math.PI / 2);
   g.fillStyle = "#6d28d9"; g.font = F(600, 11); g.fillText("סיכוי לגשם", 0, 0); g.restore();
+  // times under the bars: every 15, 30 or 60 minutes, whatever fits without touching, at round times
+  g.font = F(400, 11);
+  const perMin = (W - pad.l - pad.r) / (t1 - t0), need = g.measureText("00:00").width + 8;
+  const every = [15, 30, 60].find(m => m * perMin >= need) || 120;
   // bars
   pts.forEach((p, i) => {
     if (!isNaN(p.r)) {
@@ -353,7 +357,7 @@ function draw(obs, fc, now) {
       else g.rect(xv(p.t) - bw / 2, top, bw, H - pad.b - top);
       g.fill();
     }
-    if (i % 3 === 0) { g.fillStyle = "#64748b"; g.font = F(400, 11); g.fillText(hhmm(p.t), xv(p.t), H - 6); }
+    if (p.t % every === 0) { g.fillStyle = "#64748b"; g.font = F(400, 11); g.fillText(hhmm(p.t), xv(p.t), H - 6); }
   });
   // rain threshold
   g.strokeStyle = "#94a3b8"; g.setLineDash([4, 3]); g.beginPath();
