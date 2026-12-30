@@ -253,14 +253,14 @@ function onDay(t, now) {
 }
 function dryVerdict(now, p) {
   const base = { state: "dry", label: "☀️ יבש עכשיו" }, n = nextRain(p, now);
-  if (!n) return { ...base, big: "שקט באופק", detail: "לא רואים גשם בשעה וחצי הקרובות. אפשר לצאת בראש שקט 😎",
-                   sentence: "יבש, ולא צפוי גשם בשעה וחצי הקרובות" };
+  if (!n) return { ...base, big: "שקט באופק", detail: "לא רואים גשם בשעה הקרובה. אפשר לצאת בראש שקט 😎",
+                   sentence: "יבש, ולא צפוי גשם בשעה הקרובה" };
   if (n.none) return { ...base, big: "אין גשם באופק", detail: "לא צפוי גשם בימים הקרובים. אפשר לצאת בראש שקט 😎",
                        sentence: "יבש, ולא צפוי גשם בימים הקרובים" };
-  const what = n.drizzle ? "טפטוף" : "גשם", clear = "בשעה וחצי הקרובות לא צפוי גשם. ";
+  const what = n.drizzle ? "טפטוף" : "גשם", clear = "בשעה הקרובה לא צפוי גשם. ";
   if (n.soon) return { ...base, label: `🌤️ יבש עכשיו · ייתכן ${what} בהמשך`, big: "אולי בשעות הקרובות",
                        detail: clear + `ייתכן ${what} אחרי זה, אז כדאי להציץ פה שוב ☂️`,
-                       sentence: `יבש בשעה וחצי הקרובות. ייתכן ${what} אחרי זה` };
+                       sentence: `יבש בשעה הקרובה. ייתכן ${what} אחרי זה` };
   const when = dayPart(n.t, now), at = onDay(n.t, now);
   return { ...base, label: `☀️ יבש עכשיו · ה${what} הבא`, big: when,
            detail: clear + `ה${what} הבא צפוי להתחיל ${at}` + (n.t - now < 1440 ? `, בערך ב־${hhmm(n.t)}` : "") +
@@ -284,8 +284,8 @@ function verdict(fc, now) {
     const nowSent = st ? st.rains : "יורד גשם";
     const wetAfter = q => future.find(p => p.t > q.t && wet(p));
     const stop = future.find((p, i) => !wet(p) && wet(future[i - 1]) && !(wetAfter(p) && at(wetAfter(p)) - at(p) < 3));   // a minute or two is no break
-    if (!stop) return { state: "rain", label: nowLabel, big: "אין הפוגה באופק", detail: "נראה שהגשם נשאר איתנו לפחות שעה וחצי. מטרייה, מגפיים ותה חם ☕",
-                        sentence: `${nowSent}, ולא צפויה הפסקה בשעה וחצי הקרובות` };
+    if (!stop) return { state: "rain", label: nowLabel, big: "אין הפוגה באופק", detail: "נראה שהגשם נשאר איתנו לפחות שעה. מטרייה, מגפיים ותה חם ☕",
+                        sentence: `${nowSent}, ולא צפויה הפסקה בשעה הקרובה` };
     const back = wetAfter(stop);
     const last = future[future.length - 1];
     const detail = `בערך ב־${hhmm(at(stop))}. ` + (back
