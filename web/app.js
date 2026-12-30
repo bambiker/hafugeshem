@@ -18,6 +18,10 @@ function savedPoint() {
   } catch (e) {}
   return { lat: TEL_AVIV[0], lon: TEL_AVIV[1], name: "תל אביב" };
 }
+// the last place was picked on the map (the children's, say), not the user's own location: the next visit opens there
+function pickedPlace() {
+  try { const p = JSON.parse(localStorage.getItem("point")); return !!p && isFinite(p.lat) && isFinite(p.lon) && !/^המיקום שלי/.test(p.name || ""); } catch (e) { return false; }
+}
 function savePoint() { try { localStorage.setItem("point", JSON.stringify(point)); } catch (e) {} }
 let META, FRAMES = [], point = savedPoint();
 let map, overlay, marker, frameIdx = 0, playTimer = null;
@@ -807,7 +811,8 @@ async function init() {
   map.on("zoomend moveend resize", redrawArrows);
   marker = L.marker([point.lat, point.lon]).addTo(map);
   map.on("click", e => { track("map_click"); stopAsking(); point = { lat: e.latlng.lat, lon: e.latlng.lng, name: "מאתר את שם המקום…" }; update(); nameThePoint(point); });
-  try { if (localStorage.getItem("point")) map.setView([point.lat, point.lon], 9); } catch (e) {}
+  // not animated: during the animation Leaflet drops the move to the user's new location, and the map stayed at the old one
+  try { if (localStorage.getItem("point")) map.setView([point.lat, point.lon], 9, { animate: false }); } catch (e) {}
   const sl = document.getElementById("slider");
   sl.oninput = () => showFrame(+sl.value);
   const stopPlay = () => { clearTimeout(playTimer); playTimer = null; document.getElementById("play").textContent = "▶ הפעלה"; };
@@ -853,7 +858,8 @@ async function init() {
     document.getElementById("askmsg").textContent = "👇 לחצו על המקום שלכם במפה";
     document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "center" });
   };
-  if (granted) {
+  if (pickedPlace()) update();
+  else if (granted) {
     document.getElementById("where").textContent = "מאתרים…";
     document.getElementById("label").textContent = "🛰️ מחפשים אתכם על המפה…";
     if (!(await locateMe(true))) { if (hasSaved) update(); else showAsk("לא הצלחנו לקבל את המיקום. נסו שוב, או בחרו על המפה 👇"); }
