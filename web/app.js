@@ -336,11 +336,11 @@ function verdict(fc, now, place = point) {   // brief: a few words for the butto
   if (next) { near = true; const i0 = future.indexOf(next);
     for (let j = i0; j < future.length && future[j].rain && future[j].t - next.t <= 20; j++) if (future[j].onPin) near = false; }
   if (!next) return future.some(p => p.maybe) ? drizzleVerdict(now, place) : dryVerdict(now, place);
-  if (near) return { state: "dry", brief: `🌧️ ${minsText(inMin(next))}`, label: "🌤️ יבש עכשיו · ייתכן גשם באזור", big: minsText(inMin(next)),
+  if (near) return { state: "dry", brief: `🌧️ אולי ${coming} ${minsText(inMin(next))}`, label: "🌤️ יבש עכשיו · ייתכן גשם באזור", big: minsText(inMin(next)),
            detail: `בערך ב־${hhmm(at(next))} יהיה גשם בסביבה, לא בטוח שבדיוק אצלכם. ` + (inMin(next) >= 15
              ? `יש לכם לפחות ${inMin(next)} דק' יבשות 🏃` : "ליציאה קצרה – עדיף למהר ☂️"),
            sentence: `יבש עכשיו. ייתכן גשם באזור בעוד כ־${inMin(next)} דקות (${hhmm(at(next))})` };
-  return { state: "dry", brief: `🌧️ ${minsText(inMin(next))}`, label: `🌤️ יבש עכשיו · ${coming} בדרך`, big: minsText(inMin(next)),
+  return { state: "dry", brief: `${nst ? nst.emoji : "🌧️"} ${coming} ${minsText(inMin(next))}`, label: `🌤️ יבש עכשיו · ${coming} בדרך`, big: minsText(inMin(next)),
            detail: `בערך ב־${hhmm(at(next))}. ` + (inMin(next) >= 15
              ? `יש לכם כ־${inMin(next)} דק' יבשות – אם צריך לצאת, עכשיו זה הזמן 🏃`
              : `נשארו רק כ־${inMin(next)} דק': ליציאה קצרה – רוצו! אחרת עדיף לחכות להפוגה ☕`),
@@ -444,14 +444,16 @@ function stopAsking() {
 function drawPlaces(now) {
   const box = document.getElementById("there"); if (!box) return;           // an older page kept by the browser
   const two = !!(here && other), mine = isMine(point), loc = document.getElementById("locate");
-  loc.textContent = two ? "📍 כאן" : "📍 למיקום שלי";
+  // the button of the place not shown now says its weather and how hard it rains, from the same forecast as the big
+  // text (the exact one, not the cells drawn on the map)
+  const say = p => { const b = verdict(forecast(p.lat, p.lon), now, p).brief; return b ? ` · ${b}` : ""; };
+  loc.textContent = two ? "📍 כאן" + (mine ? "" : say(here)) : "📍 למיקום שלי";
   loc.classList.toggle("on", two && mine);
   box.hidden = !two; box.parentNode.classList.toggle("two", two);
   if (!two) return;
   box.classList.toggle("on", !mine);
-  const brief = verdict(forecast(other.lat, other.lon), now, other).brief;
   document.getElementById("theregoname").textContent = mine ? other.name : point.name;
-  document.getElementById("theregosay").textContent = mine && brief ? ` · ${brief}` : "";
+  document.getElementById("theregosay").textContent = mine ? say(other) : "";
 }
 function goTo(p) { point = p; savePoint(); map.setView([p.lat, p.lon], Math.max(map.getZoom(), 9), { animate: false }); update(); }
 
