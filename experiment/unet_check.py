@@ -64,7 +64,8 @@ def day(d):
         mo = [np.repeat(np.repeat(c.reshape(47, 47).astype(np.float32), 5, 0), 5, 1) for c in sample_many(U, V, cy, cx, xx.ravel(), yy.ravel())]
         ex = np.stack(mo + [np.full((235, 235), np.sin(ang)), np.full((235, 235), np.cos(ang))]).astype(np.float32)[None]
         for q in QS:
-            x = X[q]; o = old.probs(x[[0, 1, 2, 5, 6, 7, 8, 9, 10]]); P[q] = {"site": (at(o[0]), at(o[1]))}; oo = [at(c) for c in o]; lim = [old.thr_k[k][q] for k in range(3)]; mm[q] = {"site": amount(b3p(q), oo, lim, [.1, 2, 6])}
+            # (the held-out networks have no limits of their own for amounts: the site's)
+            x = X[q]; o = old.probs(x[[0, 1, 2, 5, 6, 7, 8, 9, 10]]); P[q] = {"site": (at(o[0]), at(o[1]))}; oo = [at(c) for c in o]; lim = [old.thr[q]] + [OLD[3][1].thr_k[k][q] for k in (1, 2)]; mm[q] = {"site": amount(b3p(q), oo, lim, [.1, 2, 6])}
             z = np.concatenate([x[:5], x[6:11], np.zeros((2, 235, 235)), x[5:6]]).astype(np.float32)[None]
             with torch.no_grad():
                 for k_, net in zip(KINDS[2:], new): p = torch.sigmoid(net(torch.from_numpy(np.concatenate([z, ex], 1) if k_.endswith("hw") else z))[0]).numpy(); pp = [at(c) for c in p]; P[q][k_] = (pp[0], pp[3]); mm[q][k_] = amount(b3p(q), [oo[0]] + pp[1:], [lim[0]] + [.2] * 5, [.1, .5, 1.2, 2, 6, 13])
