@@ -43,6 +43,7 @@ LEADS = (10, 20, 30, 40, 50, 60)
 HEAVY_MM = 0.5                 # mm in 10 minutes = 3 mm/h
 MM_EDGES = np.geomspace(.02, 60, 49)            # bins of the heavy-rain histograms: amounts, and chances (learned)
 P_EDGES = np.linspace(.01, .97, 49)
+SCALES = np.geomspace(.1, 10, 61)               # the amounts are also scored after scaling to the gauges' total (amt_score)
 METHODS = ("persistence", "advection", "learned", "ecmwf")
 MAX_WAIT_MIN = 60              # give up on the gauge API after this
 MIN_STATIONS = 50              # about 79 are expected
@@ -229,23 +230,71 @@ def cont(pred, obs):
 class Networks:
     """The site's network, and for the days it was trained on the validation network that was not."""
     def __init__(self, folder="model"):
-        self.live, self.folds = dl.Model(), []
-        for p in sorted(glob.glob(os.path.join(folder, "folds", "fold*.npz"))):
-            x = dl.Model(p)
-            self.folds.append((np.array([datetime.strptime(v, "%Y-%m-%d %H:%M") for v in json.loads(x.info)["held_out"]]), x))
+        def folds(name):
+            for p in sorted(glob.glob(os.path.join(folder, "folds", name))):
+                x = dl.Model(p)
+                yield np.array([datetime.strptime(v, "%Y-%m-%d %H:%M") for v in json.loads(x.info)["held_out"]]), x
+        self.live, self.folds = dl.Model(), list(folds("fold*.npz"))
+        self.amounts, self.amount_folds = dl.Model(dl.AMOUNT_PATH), list(folds("amounts_fold*.npz"))
         self.unseen_to = max((h.max() for h, _ in self.folds), default=datetime.min)
 
     def at(self, t):
         return min(self.folds, key=lambda f: abs(f[0] - t).min())[1] if t <= self.unseen_to else self.live
+
+    def amounts_at(self, t):
+        if self.amount_folds and t <= max(h.max() for h, _ in self.amount_folds):
+            return min(self.amount_folds, key=lambda f: abs(f[0] - t).min())[1]
+        return self.amounts
+
+
+def shown_mm(moved, chances, limits, B):
+    """mm/h as the page shows it (classAmount in app.js): the moved radar's amount kept inside the strongest class that
+    passes its limit, with all the classes below it."""
+    c = 0
+    while c < len(limits) and chances[c] >= limits[c]:
+        c += 1
+    if not c:
+        return 0.0
+    lo, hi = B[c - 1], B[c] if c < len(B) else max(30.0, moved)
+    return min(max(moved, lo), hi * .999) if moved >= m.RAIN_MM else float(np.sqrt(lo * hi)) if c < len(B) else lo
+
+
+def amt():
+    """mm in 10 minutes: gauge total, the source's total, and the common part (the smaller of the two) for each scale"""
+    return np.zeros(2 + len(SCALES))
+
+
+def add_amt(a, x, g):
+    if x > 0 or g > 0:
+        a[0] += g; a[1] += x; a[2:] += np.minimum(SCALES * x, g)
+
+
+def amt_scale(a):
+    return float(np.clip(a[0] / a[1], SCALES[0], SCALES[-1])) if a[1] > 0 and a[0] > 0 else 1.0
+
+
+def amt_score(a, scale):
+    """[overlap % of the amounts after scaling, the source's total / the gauges' total before it]. Overlap: the common
+    part / the larger of the two, summed over the stations and times. The scale is one number for each source."""
+    if a[0] <= 0:
+        return None
+    both = float(np.interp(scale, SCALES, a[2:]))
+    return [round(100 * both / (a[0] + scale * a[1] - both), 1), round(a[1] / a[0], 2)]
 
 
 def add_heavy(h, v, g, edges):
     h[0 if g >= HEAVY_MM - 1e-6 else 1][np.searchsorted(edges, v, side="right")] += 1
 
 
+def here1(P, y, x):
+    j, i = int(y), int(x); a, b = y - j, x - i
+    return (P[j, i] * (1 - b) + P[j, i + 1] * b) * (1 - a) + (P[j + 1, i] * (1 - b) + P[j + 1, i + 1] * b) * a
+
+
 def day_check(day, st, G, F, C, nets, E=None, log=print):
     hv = lambda: np.zeros((2, 50), int)          # [heavy at the gauge, not heavy] x bins of the source's value
     heavy = {"now": {k: hv() for k in ("raw", "composite")}, "forecast": {k: {L: hv() for L in LEADS} for k in METHODS}}
+    am = {"now": {k: amt() for k in ("raw", "composite")}, "forecast": {k: {L: amt() for L in LEADS} for k in METHODS}}; af = am["forecast"]
     t_first = datetime.combine(day, datetime.min.time()) + timedelta(minutes=10)
     ends = [t_first + timedelta(minutes=10 * k) for k in range(144)]
     now = {"raw": {"n": np.zeros(4, int), "sum_g": 0.0, "sum_x": 0.0},
@@ -267,12 +316,14 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
             if has_raw:
                 ra, rb = at(F[a], s["px"], s["py"]), at(F[b], s["px"], s["py"])
                 pr = max(ra, rb) >= m.RAIN_MM; add_heavy(heavy["now"]["raw"], (ra + rb) / 2, g, MM_EDGES)
+                add_amt(am["now"]["raw"], (ra + rb) / 12 if pr else 0, g)
                 now["raw"]["n"] += cont(pr, wet); per_station[s["id"]] += cont(pr, wet)
                 if wet or pr:
                     now["raw"]["sum_g"] += g; now["raw"]["sum_x"] += (ra + rb) / 2 / 6
             if has_comp:
                 c10 = C.mm10(T, s["crow"], s["ccol"])
                 pc = c10 >= cc.RAIN / 6; add_heavy(heavy["now"]["composite"], c10 * 6, g, MM_EDGES)
+                add_amt(am["now"]["composite"], c10 if pc else 0, g)
                 now["composite"]["n"] += cont(pc, wet)
                 if wet or pc:
                     now["composite"]["sum_g"] += g; now["composite"]["sum_x"] += c10
@@ -314,10 +365,17 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
         for minute in range(1, max(LEADS) - 4):
             vx, vy = sample_many(U, V, cy, cx, bx, by); bx, by = bx - vx, by - vy
             pos[minute] = (bx.copy(), by.copy())
-        P = P2 = None; mdl = nets.at(t0); hf = heavy["forecast"]
+        P = P2 = P6 = None; mdl = nets.at(t0); hf = heavy["forecast"]
         if mdl is not None and mdl.ok:
-            feats = dl.features({lag: F[t0 - timedelta(minutes=lag)] for lag in dl.LAGS}, U, V, cy, cx, sample_many,
-                                use_terrain=mdl.terrain)
+            six = nets.amounts_at(t0) if mdl.terrain else None
+            if six is not None and six.ok:
+                fa = dl.features({lag: F[t0 - timedelta(minutes=lag)] for lag in dl.AMOUNT_LAGS}, U, V, cy, cx, sample_many,
+                                 use_terrain=True, lags=dl.AMOUNT_LAGS)
+                feats = {L: x[[0, 1, 2, 5, 6, 7, 8, 9, 10]] for L, x in fa.items()}      # the same, with the site's three lags
+                P6 = {L: dl.amount_probs(six, x) for L, x in fa.items()}
+            else:
+                feats = dl.features({lag: F[t0 - timedelta(minutes=lag)] for lag in dl.LAGS}, U, V, cy, cx, sample_many,
+                                    use_terrain=mdl.terrain)
             pr_ = {L: mdl.probs(feats[L]) for L in feats}
             P, P2 = {L: v[0] for L, v in pr_.items()}, {L: v[1] for L, v in pr_.items()}
         f0 = F[t0]
@@ -333,6 +391,8 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
                 adv = max(a1, a2) >= m.RAIN_MM
                 add_heavy(hf["persistence"][L], at(f0, s["px"], s["py"]), g, MM_EDGES)
                 add_heavy(hf["advection"][L], (a1 + a2) / 2, g, MM_EDGES)
+                r0 = at(f0, s["px"], s["py"]); rains = lambda v: v if v >= m.RAIN_MM else 0
+                add_amt(af["persistence"][L], rains(r0) / 6, g); add_amt(af["advection"][L], (rains(a1) + rains(a2)) / 12, g)
                 fc["persistence"][L] += cont(pers, wet)
                 fc["advection"][L] += cont(adv, wet)
                 # ECMWF on the same 10 minutes: rain if it forecast >= GAUGE_MM in the hour that holds them
@@ -340,6 +400,7 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
                 e = (E or {}).get(s["id"], {}).get(hour_end)
                 if e is not None:
                     fc["ecmwf"][L] += cont(e >= GAUGE_MM, wet); add_heavy(hf["ecmwf"][L], e, g, MM_EDGES)
+                    add_amt(af["ecmwf"][L], e / 6, g)
                 if P is not None:
                     cxp = min(max(s["px"] / dl.DS - 0.5, 0), P[L].shape[1] - 1.001)
                     cyp = min(max(s["py"] / dl.DS - 0.5, 0), P[L].shape[0] - 1.001)
@@ -347,11 +408,17 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
                     pl = max(here(P)); add_heavy(hf["learned"][L], np.mean(here(P2)), g, P_EDGES)
                     lr = pl >= mdl.thr[L - 5] or (L == 10 and pers)      # the first of the two scans is now: the radar itself, as on the site
                     fc["learned"][L] += cont(lr, wet)
+                    if P6 is not None:                   # each scan as the page shows it; "now" is the radar itself
+                        one = lambda LL, mv: rains(mv) if LL == 0 else shown_mm(mv, [here1(P[LL], cyp, cxp)] + [here1(q, cyp, cxp) for q in P6[LL]],
+                                                                               [mdl.thr[LL]] + [six.thr[LL]] * len(P6[LL]), six.classes_mm)
+                        add_amt(af["learned"][L], (one(L - 10, a1) + one(L - 5, a2)) / 12, g)
     return {"date": f"{day:%Y-%m-%d}", "stations": len(st), "gauge_values": used, "origins": len(origins),
             "now": {k: {"n": v["n"].tolist(), "sum_g": round(v["sum_g"], 2), "sum_x": round(v["sum_x"], 2)} for k, v in now.items()},
             "hourly": {k: {"n": v["n"].tolist(), "sum_g": round(v["sum_g"], 2), "sum_x": round(v["sum_x"], 2)} for k, v in hourly.items()},
             "forecast": {k: {str(L): c.tolist() for L, c in v.items()} for k, v in fc.items()},
             "per_station": {str(k): v.tolist() for k, v in per_station.items() if v[:3].sum()},
+            "amounts": {"now": {k: np.round(v, 3).tolist() for k, v in am["now"].items()},
+                        "forecast": {k: {str(L): np.round(v, 3).tolist() for L, v in x.items()} for k, x in af.items()}},
             "heavy": {"now": {k: v.tolist() for k, v in heavy["now"].items()},
                       "forecast": {k: {str(L): c.tolist() for L, c in v.items()} for k, v in heavy["forecast"].items()}},
             "model_to": (json.loads(nets.live.info).get("to") if day > nets.unseen_to.date() and nets.live.ok and nets.live.info else None)}
@@ -398,6 +465,12 @@ def summary(out_dir, st):
         S["heavy"] = {"now": {k: hv(lambda h: h["now"][k]) for k in ("raw", "composite")},
                       "forecast": {k: {str(L): hv(lambda h: h["forecast"][k][str(L)]) for L in LEADS} for k in METHODS}} \
             if sel and all("heavy" in d for d in sel) else None
+        def am(get):                                       # one scale for each source, from all the days
+            s_ = lambda ds: np.sum([get(d["amounts"]) for d in ds if "amounts" in d], axis=0)
+            return amt_score(s_(sel), amt_scale(s_(D)))
+        S["amounts"] = {"now": {k: am(lambda a: a["now"][k]) for k in ("raw", "composite")},
+                        "forecast": {k: {str(L): am(lambda a: a["forecast"][k][str(L)]) for L in LEADS} for k in METHODS}} \
+            if sel and all("amounts" in d for d in sel) else None
         return S
     wet_days = [d for d in D if sum(d["now"]["raw"]["n"][:2]) + sum(d["now"]["composite"]["n"][:2]) > 0]
     res = {"made": datetime.now(IL).strftime("%Y-%m-%d %H:%M"), "gauge_mm": GAUGE_MM, "heavy_mm": HEAVY_MM, "leads": list(LEADS),
