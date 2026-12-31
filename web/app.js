@@ -1263,7 +1263,7 @@ async function nameThePoint(p) {
 // lab mode only: the radar and the forecasts against the IMS rain gauges (gauge_check.py, daily, `gauges` branch)
 const GAUGE_URL = "https://raw.githubusercontent.com/bambiker/hafugeshem/gauges/gauges.json";
 let GAUGES = null, gTip = null;
-const G_SEL = { period: "all", metric: "csi", rain: "all" };
+const G_SEL = { period: "all", metric: "csi", rain: "all", ref: "gauges" };
 const G_LINES = [["adv", "learned", "#2563eb", "הפוגשם"], ["area", "advection", "#0e9384", 'הזזת מכ"ם לפי הרוח'],
                  ["per", "persistence", "#94a3b8", '"מה שהיה הוא שיהיה"'], ["ecm", "ecmwf", "#e8710a", "ECMWF"]];
 const gScore = (n, metric) => {
@@ -1279,19 +1279,19 @@ async function drawGauges() {
     try { GAUGES = await (await fetch(GAUGE_URL + "?t=" + Math.floor(Date.now() / 600000))).json(); }
     catch (e) { el.textContent = "🧪 הבדיקה מול מדי הגשם עוד לא זמינה"; return; }
   }
-  const S = GAUGES[G_SEL.period], mm = G_SEL.metric === "mm", heavy = !mm && G_SEL.rain === "heavy", D = mm ? S.amounts : heavy ? S.heavy : S;
+  const S = GAUGES[G_SEL.period], mm = G_SEL.metric === "mm", heavy = !mm && G_SEL.rain === "heavy", D = mm ? S.shown : heavy ? S.heavy : S;
   const dd = d => d ? d.slice(8, 10) + "/" + d.slice(5, 7) : "?";
   const seg = (key, opts) => `<span class="seg" data-g="${key}">` + opts.map(([v, t]) =>
     `<button data-v="${v}" class="${G_SEL[key] === v ? "on" : ""}">${t}</button>`).join("") + `</span>`;
   let h = `<b>🧪 מול מדי הגשם של השמ"ט</b> (רק במצב מעבדה)
-    <div class="row" style="margin:8px 0">${seg("rain", [["all", "כל הגשם"], ["heavy", "רק גשם חזק"]])}
+    <div class="row" style="margin:8px 0">${mm ? seg("ref", [["gauges", "מול המדים"], ["radar", 'מול המכ"ם']]) : seg("rain", [["all", "כל הגשם"], ["heavy", "רק גשם חזק"]])}
     ${seg("metric", [["csi", "הצלחה"], ["pod", "תפסנו"], ["far", "שווא"], ["mm", "כמות"]])}
     ${seg("period", [["week", "7 ימים"], ["all", "מההתחלה"]])}</div>`;
   if (!S.days || !D) {
     el.innerHTML = h + `<div class="note">${S.days ? (mm ? "הכמויות עוד לא חושבו לתקופה הזו." : "הגשם החזק עוד לא חושב לתקופה הזו.") : "לא ירד גשם במדים בתקופה הזו."}</div>`;
     return;
   }
-  h += `<div class="note">${S.days} ימי גשם, ${dd(S.from)}–${dd(S.to)}, ${GAUGES.stations} תחנות (עודכן ב־${dd(GAUGES.made)} ${GAUGES.made.slice(11, 16)}). ` + (mm ? "כמות = כמה מהגשם שחזינו חופף למה שנמדד."
+  h += `<div class="note">${S.days} ימי גשם, ${dd(S.from)}–${dd(S.to)}, ${GAUGES.stations} תחנות (עודכן ב־${dd(GAUGES.made)} ${GAUGES.made.slice(11, 16)}). ` + (mm ? "כמות = כמה מהגשם שחזינו חופף למה שירד."
       : heavy
       ? `חזק = לפחות ${GAUGES.heavy_mm} מ"מ ב־10 דקות במד.`
       : `גשם = לפחות ${GAUGES.gauge_mm} מ"מ ב־10 דקות במד.`) + `</div>
@@ -1303,9 +1303,9 @@ async function drawGauges() {
     const o = S.now[k], n = heavy ? D.now[k] : o.n;
     return `<tr><td>${nm}</td>${td(gScore(n, "csi"))}${td(gScore(n, "pod"))}${td(gScore(n, "far"))}${heavy ? "" : `<td>פי ${(o.sum_x / (o.sum_g || 1)).toFixed(2)}</td>`}</tr>`; };
   h += `<div style="margin-top:12px"><b>המכ"ם עצמו מול המדים</b></div><table style="border-collapse:collapse;width:100%;margin:4px 0">
-    <tr>${(mm ? ["", "חפיפה", 'סה"כ מול המד'] : ["", "הצלחה", "תפס", "שווא", ...(heavy ? [] : ["כמות"])]).map(th).join("")}</tr>${row('מכ"ם גולמי', "raw")}${row('מכ"ם משולב', "composite")}</table>
+    <tr>${(mm ? ["", "חפיפה", 'סה"כ מול המד'] : ["", "הצלחה", "תפס", "שווא", ...(heavy ? [] : ["כמות"])]).map(th).join("")}</tr>${row('מכ"ם גולמי', "raw")}${mm ? row('מכ"ם באתר, אחרי הכיול', "corrected") : ""}${row('מכ"ם משולב', "composite")}</table>
     <div class="note">המכ"ם המשולב כבר מתוקן לפי המדים, אז הוא לא נבחן כאן באופן בלתי תלוי.` +
-    (mm ? " החפיפה חושבה אחרי שהסך הכולל של כל שיטה הותאם לסך שנמדד, כדי שהמכ\"ם הגולמי, שמראה פחות מדי גשם, לא ייפסל רק בגלל זה." : "") +
+    (mm ? " כל הכמויות הן כמו שמוצגות באתר, אחרי הכיול. מול המכ\"ם: התחזית מול התמונה המכוילת שהגיעה אחר כך, באותן תחנות." : "") +
     (S.learned_in_training_days ? ` ⚠️ ${S.learned_in_training_days} מהימים היו באימון של הפוגשם, ושם הציון שלו אופטימי.` : "") + `</div>`;
   el.innerHTML = h;
   // the chart: the same four lines and colours as the main one
@@ -1316,7 +1316,7 @@ async function drawGauges() {
   g.font = "11px Rubik, system-ui"; g.fillStyle = "#667085"; g.strokeStyle = "#e4e7ec"; g.textAlign = "right";
   for (let v = 0; v <= 100; v += 25) { g.beginPath(); g.moveTo(p.l, y(v)); g.lineTo(W - p.r, y(v)); g.stroke(); g.fillText(v + "%", p.l - 6, y(v) + 4); }
   g.textAlign = "center"; L.forEach(t => g.fillText(t, x(t), H - p.b + 14)); g.fillText("דקות קדימה", (p.l + W - p.r) / 2, H - 4);
-  const lines = G_LINES.filter(([k, m]) => SHOWN.has(k) && D.forecast[m]).map(([k, m, col, nm]) => [nm, col, L.map(l => mm ? D.forecast[m][l]?.[0] : gScore(D.forecast[m][l], G_SEL.metric)), k]);
+  const lines = G_LINES.filter(([k, m]) => SHOWN.has(k) && (mm ? D[G_SEL.ref] : D.forecast)[m]).map(([k, m, col, nm]) => [nm, col, L.map(l => mm ? D[G_SEL.ref][m][l]?.[0] : gScore(D.forecast[m][l], G_SEL.metric)), k]);
   [...lines].reverse().forEach(([, col, v, k]) => {
     g.strokeStyle = g.fillStyle = col; g.lineWidth = k === "adv" ? 2.5 : 2; g.beginPath(); let on = false;
     v.forEach((q, i) => { if (q != null) { on ? g.lineTo(x(L[i]), y(q)) : g.moveTo(x(L[i]), y(q)); on = true; } }); g.stroke();
@@ -1332,7 +1332,6 @@ async function drawGauges() {
 document.getElementById("gaugelab")?.addEventListener("click", e => {
   const b = e.target.closest(".seg button"); if (!b) return;
   const k = b.parentElement.dataset.g; G_SEL[k] = b.dataset.v;
-  if (k === "rain" && G_SEL.metric === "mm") G_SEL.metric = "csi";      // amounts are for all the rain
   if (k === "metric" && b.dataset.v === "mm") G_SEL.rain = "all";
   drawGauges();
 });

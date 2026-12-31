@@ -247,7 +247,50 @@ class Networks:
         return self.amounts
 
 
-def shown_mm(moved, chances, limits, B):
+class Corrections:
+    """The site's correction of the amounts (rainfix) as it was at each moment: learned only from the composites already
+    published by then (in the live builds the newest one was 15-20 minutes old: 20 here, so the score is never too kind)."""
+    LATE = timedelta(minutes=20)
+
+    def __init__(self, F, C):
+        import rainfix
+        self.fix, self.F, self.C, self.comp, self.models = rainfix, F, C, {}, {}
+        self.idx = cc.site_to_comp_index(); sh = rainfix.SHIFT; ok = self.idx[2]
+        ok = ok & np.roll(np.roll(ok, sh[0], 0), sh[1], 1); h, w = ok.shape
+        yy, xx = np.mgrid[0:h, 0:w]; rx, ry = cc.n.to_px(cc.LAT0, cc.LON0, w, h)
+        self.inside = ok & (np.hypot(xx + 0.5 - rx, yy + 0.5 - ry) * rainfix.PX_KM <= 150)
+
+    def on_site(self, c):
+        if c not in self.comp:
+            for k in [k for k in self.comp if abs(k - c) > timedelta(hours=3)]:
+                del self.comp[k]
+            z, name = self.C.zips[c]; self.comp[c] = self.fix.comp_on_site(z.read(name), self.idx)
+        return self.comp[c]
+
+    def at(self, t):
+        """The model the site had at t (t on a round 10 minutes), or None: then it shows the raw amounts."""
+        if t not in self.models:
+            for k in [k for k in self.models if abs(k - t) > timedelta(hours=2)]:
+                del self.models[k]
+            use = [c for c in (t - self.LATE - 2 * j * five for j in range(self.fix.HISTORY))
+                   if c in self.C and all(x in self.F for x in self.fix.window(c))]
+            pairs = [((self.F[self.fix.window(c)[0]] + self.F[self.fix.window(c)[1]]) / 2, c) for c in use]
+            pairs = [(r, self.on_site(c)) for r, c in pairs] if sum(float(r.sum()) for r, _ in pairs) >= self.fix.MIN_SUM else []
+            self.models[t] = self.fix.learn_qm(pairs, self.inside) if pairs else None
+        return self.models[t]
+
+    def frame(self, model, f):
+        return self.fix.apply(model, f, m.RAIN_MM)
+
+    def classes(self, model, f0, B):
+        """The classes' limits in corrected amounts, and the strongest rain on the map now (as build.py)."""
+        shown = self.frame(model, f0); wet = shown[shown >= m.RAIN_MM]
+        if model is not None:
+            B = [float(np.median(self.frame(model, np.full(f0.shape, v, np.float32)))) for v in B]
+        return np.maximum.accumulate(B).tolist(), float(np.percentile(wet, 99.5)) if wet.size else 0.0
+
+
+def shown_mm(moved, chances, limits, B, top=30.0):
     """mm/h as the page shows it (classAmount in app.js): the moved radar's amount kept inside the strongest class that
     passes its limit, with all the classes below it."""
     c = 0
@@ -255,8 +298,8 @@ def shown_mm(moved, chances, limits, B):
         c += 1
     if not c:
         return 0.0
-    lo, hi = B[c - 1], B[c] if c < len(B) else max(30.0, moved)
-    return min(max(moved, lo), hi * .999) if moved >= m.RAIN_MM else float(np.sqrt(lo * hi)) if c < len(B) else lo
+    lo, hi = B[c - 1], B[c] if c < len(B) else max(top, B[-1])
+    return min(max(moved, lo), max(lo, hi * .999)) if moved >= m.RAIN_MM else float(np.sqrt(lo * hi)) if c < len(B) else lo
 
 
 def amt():
@@ -295,6 +338,22 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
     hv = lambda: np.zeros((2, 50), int)          # [heavy at the gauge, not heavy] x bins of the source's value
     heavy = {"now": {k: hv() for k in ("raw", "composite")}, "forecast": {k: {L: hv() for L in LEADS} for k in METHODS}}
     am = {"now": {k: amt() for k in ("raw", "composite")}, "forecast": {k: {L: amt() for L in LEADS} for k in METHODS}}; af = am["forecast"]
+    # what the site shows (after its correction of the amounts): against the gauges, and against the radar as it came out
+    # later, corrected too, at the same stations and times
+    site = {r: {k: {L: amt() for L in LEADS} for k in METHODS} for r in ("gauges", "radar")}; site_now = amt(); later = {}
+    fixes = Corrections(F, C) if len(getattr(C, "zips", {})) else None
+
+    def radar_later(T):
+        """mm in the 10 minutes ending at T by the radar's own two scans, corrected, at every station"""
+        if T not in later:
+            a, b = T - 2 * five, T - five; later[T] = None
+            if a in F and b in F:
+                q = fixes.at(T) if fixes else None; v = np.zeros(len(st))
+                if F[a].any() or F[b].any():
+                    for f in ((fixes.frame(q, F[t]) if fixes else F[t]) for t in (a, b)):
+                        v += [x if (x := at(f, s["px"], s["py"])) >= m.RAIN_MM else 0 for s in st]
+                later[T] = v / 12
+        return later[T]
     t_first = datetime.combine(day, datetime.min.time()) + timedelta(minutes=10)
     ends = [t_first + timedelta(minutes=10 * k) for k in range(144)]
     now = {"raw": {"n": np.zeros(4, int), "sum_g": 0.0, "sum_x": 0.0},
@@ -307,10 +366,13 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
         has_comp = T in C
         if not (has_raw or has_comp):
             continue
-        for s in st:
+        rl = radar_later(T) if has_raw else None
+        for i, s in enumerate(st):
             g = G.get(s["id"], {}).get(T)
             if g is None:
                 continue
+            if rl is not None:
+                add_amt(site_now, rl[i], g)
             used += 1
             wet = g >= GAUGE_MM
             if has_raw:
@@ -379,8 +441,16 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
             pr_ = {L: mdl.probs(feats[L]) for L in feats}
             P, P2 = {L: v[0] for L, v in pr_.items()}, {L: v[1] for L, v in pr_.items()}
         f0 = F[t0]
+        q0 = fixes.at(t0) if fixes else None; s0 = fixes.frame(q0, f0) if fixes else f0
+        B0, top0 = fixes.classes(q0, f0, nets.amounts.classes_mm) if fixes and P6 is not None else (nets.amounts.classes_mm if P6 is not None else None, 30.0)
         for L in LEADS:
             T = t0 + timedelta(minutes=L)                # the 10 minutes ending L minutes ahead: scans at L-10 and L-5
+            rl = radar_later(T)
+
+            def add_site(k, x):
+                add_amt(site["gauges"][k][L], x, g)
+                if rl is not None:
+                    add_amt(site["radar"][k][L], x, rl[i])
             for i, s in enumerate(st):
                 g = G.get(s["id"], {}).get(T)
                 if g is None:
@@ -393,6 +463,8 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
                 add_heavy(hf["advection"][L], (a1 + a2) / 2, g, MM_EDGES)
                 r0 = at(f0, s["px"], s["py"]); rains = lambda v: v if v >= m.RAIN_MM else 0
                 add_amt(af["persistence"][L], rains(r0) / 6, g); add_amt(af["advection"][L], (rains(a1) + rains(a2)) / 12, g)
+                c0, c1, c2 = at(s0, s["px"], s["py"]), at(s0, pos[L - 10][0][i], pos[L - 10][1][i]), at(s0, pos[L - 5][0][i], pos[L - 5][1][i])
+                add_site("persistence", rains(c0) / 6); add_site("advection", (rains(c1) + rains(c2)) / 12)
                 fc["persistence"][L] += cont(pers, wet)
                 fc["advection"][L] += cont(adv, wet)
                 # ECMWF on the same 10 minutes: rain if it forecast >= GAUGE_MM in the hour that holds them
@@ -400,7 +472,7 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
                 e = (E or {}).get(s["id"], {}).get(hour_end)
                 if e is not None:
                     fc["ecmwf"][L] += cont(e >= GAUGE_MM, wet); add_heavy(hf["ecmwf"][L], e, g, MM_EDGES)
-                    add_amt(af["ecmwf"][L], e / 6, g)
+                    add_amt(af["ecmwf"][L], e / 6, g); add_site("ecmwf", e / 6)
                 if P is not None:
                     cxp = min(max(s["px"] / dl.DS - 0.5, 0), P[L].shape[1] - 1.001)
                     cyp = min(max(s["py"] / dl.DS - 0.5, 0), P[L].shape[0] - 1.001)
@@ -409,8 +481,10 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
                     lr = pl >= mdl.thr[L - 5] or (L == 10 and pers)      # the first of the two scans is now: the radar itself, as on the site
                     fc["learned"][L] += cont(lr, wet)
                     if P6 is not None:                   # each scan as the page shows it; "now" is the radar itself
-                        one = lambda LL, mv: rains(mv) if LL == 0 else shown_mm(mv, [here1(P[LL], cyp, cxp)] + [here1(q, cyp, cxp) for q in P6[LL]],
-                                                                               [mdl.thr[LL]] + [six.thr[LL]] * len(P6[LL]), six.classes_mm)
+                        ch = {LL: [here1(P[LL], cyp, cxp)] + [here1(q, cyp, cxp) for q in P6[LL]] for LL in (L - 10, L - 5) if LL}
+                        lim = lambda LL: [mdl.thr[LL]] + [six.thr[LL]] * len(P6[LL])
+                        one = lambda LL, mv, B=six.classes_mm, top=30.0: rains(mv) if LL == 0 else shown_mm(mv, ch[LL], lim(LL), B, top)
+                        add_site("learned", (one(L - 10, c1, B0, top0) + one(L - 5, c2, B0, top0)) / 12)
                         add_amt(af["learned"][L], (one(L - 10, a1) + one(L - 5, a2)) / 12, g)
     return {"date": f"{day:%Y-%m-%d}", "stations": len(st), "gauge_values": used, "origins": len(origins),
             "now": {k: {"n": v["n"].tolist(), "sum_g": round(v["sum_g"], 2), "sum_x": round(v["sum_x"], 2)} for k, v in now.items()},
@@ -419,6 +493,8 @@ def day_check(day, st, G, F, C, nets, E=None, log=print):
             "per_station": {str(k): v.tolist() for k, v in per_station.items() if v[:3].sum()},
             "amounts": {"now": {k: np.round(v, 3).tolist() for k, v in am["now"].items()},
                         "forecast": {k: {str(L): np.round(v, 3).tolist() for L, v in x.items()} for k, x in af.items()}},
+            "shown": {"now": np.round(site_now, 3).tolist(),
+                      **{r: {k: {str(L): np.round(v, 3).tolist() for L, v in x.items()} for k, x in y.items()} for r, y in site.items()}},
             "heavy": {"now": {k: v.tolist() for k, v in heavy["now"].items()},
                       "forecast": {k: {str(L): c.tolist() for L, c in v.items()} for k, v in heavy["forecast"].items()}},
             "model_to": (json.loads(nets.live.info).get("to") if day > nets.unseen_to.date() and nets.live.ok and nets.live.info else None)}
@@ -471,6 +547,12 @@ def summary(out_dir, st):
         S["amounts"] = {"now": {k: am(lambda a: a["now"][k]) for k in ("raw", "composite")},
                         "forecast": {k: {str(L): am(lambda a: a["forecast"][k][str(L)]) for L in LEADS} for k in METHODS}} \
             if sel and all("amounts" in d for d in sel) else None
+        def sh(get, key="shown"):                          # as shown on the site: no scaling
+            return amt_score(np.sum([get(d[key]) for d in sel], axis=0), 1.0)
+        S["shown"] = {"now": {"raw": sh(lambda a: a["now"]["raw"], "amounts"), "corrected": sh(lambda a: a["now"]),
+                              "composite": sh(lambda a: a["now"]["composite"], "amounts")},
+                      **{r: {k: {str(L): sh(lambda a: a[r][k][str(L)]) for L in LEADS} for k in METHODS} for r in ("gauges", "radar")}} \
+            if sel and all("shown" in d for d in sel) else None
         return S
     wet_days = [d for d in D if sum(d["now"]["raw"]["n"][:2]) + sum(d["now"]["composite"]["n"][:2]) > 0]
     res = {"made": datetime.now(IL).strftime("%Y-%m-%d %H:%M"), "gauge_mm": GAUGE_MM, "heavy_mm": HEAVY_MM, "leads": list(LEADS),
