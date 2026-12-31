@@ -242,6 +242,19 @@ function strength(mm) {
   if (mm < 25) return { word: "גשם חזק", rains: "יורד גשם חזק", emoji: "⛈️" };
   return { word: "מבול", rains: "יורד מבול", emoji: "⛈️" };
 }
+// the colours of the map with the words of the forecast, from the same limits (strength). The two strongest colours
+// (100 mm/h and up) are left out: they are hardly ever seen
+function drawScale() {
+  const el = document.getElementById("rainscale"), L = META.levels_mm.filter(v => v < 100), words = [];
+  const col = v => META.colors[String(v)] || META.colors[v.toFixed(1)];
+  for (const v of L) {
+    const w = strength(Math.max(v, 0.2)).word.replace("גשם ", "");
+    if (words.length && words[words.length - 1].w === w) words[words.length - 1].n++; else words.push({ w, n: 1 });
+  }
+  el.innerHTML = `<div class="bar" aria-hidden="true">${L.map(v => `<i style="background:${col(v)}"></i>`).join("")}</div>`
+    + `<div class="words">${words.map(x => `<span style="flex:${x.n} 0 0">${x.w}</span>`).join("")}</div>`;
+  el.hidden = false;
+}
 // the strongest rain in the wet spell that starts at future[i] (first 20 minutes of it)
 function spellPeak(future, i) {
   let peak = NaN;
@@ -825,6 +838,7 @@ async function init() {
   const early = window.firstData && await window.firstData.catch(() => null);     // asked for in the page's head
   META = await (early && early.ok ? early : await getData()).json();
   if (META.radar_active === false) { radarOff(); return; }
+  drawScale();
   [FRAMES, LEARN] = await Promise.all([Promise.all(META.frames.slice(-FIRST_FRAMES).map(loadFrame)),
                                        loadLearned(META).catch(e => { console.error(e); return null; })]);
   const { N, S, E, W } = META.bounds;
