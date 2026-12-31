@@ -5,7 +5,7 @@ on:
     inputs:
       from: { default: "2026-11-17" }
       to: { default: "2026-12-17" }
-      mode: { default: "study", description: "study / train (fit and save on the calibration branch) / frozen (judge the saved one on new days) / regions (judge it where it saw no gauges)" }
+      mode: { default: "study", description: "study / train (fit and save on the calibration branch) / frozen (judge the saved one on new days) / regions (judge it where it saw no gauges) / amounts (gauge_amount_ml.py: amounts by the lab's score)" }
 permissions:
   contents: write
 jobs:
@@ -33,6 +33,9 @@ jobs:
             study) $run ;;
             regions) $run --regions ;;
             drizzle) $run --drizzle ;;
+            amounts)
+              mkdir zips && gh release download composite -R "${{ github.repository }}" -p "composite-*.zip" -D zips
+              python gauge_amount_ml.py --archive arch_live --archive arch_hybrid --composites zips --from $D0 --to $D1 ;;
             frozen)
               git clone --quiet --depth 1 --branch calibration "$url" cal
               $run --frozen cal/calib.npz ;;
