@@ -18,13 +18,24 @@ torch.set_num_threads(1)                    # before the work is split into proc
 
 five = timedelta(minutes=5); LEADS = (10, 30, 60); QS = sorted({q for L in LEADS for q in (L - 10, L - 5) if q}); LAGS = (0, 5, 10, 20, 30)
 BLOCKED = np.load(os.path.join(ROOT, "hybrid_elev.npz"))["choice"] > 0
-KINDS = ("moved radar", "site", "small+", "large+"); COLS = [f"{k}|{c}" for k in KINDS for c in ("rain", "heavy")] + ["site_says", "g", "radar", "st", "day", "lead", "tail"]
+NETS = {"small+": "small", "large+": "big", "small+hw": "smallx", "large+hw": "bigx"}      # hw: also told the hour and the motion (wind)
+NETS = {k: v for k, v in NETS.items() if os.path.exists(os.path.join(HERE, v + "_all.npz"))}
+KINDS = ("moved radar", "site", *NETS); COLS = [f"{k}|{c}" for k in KINDS for c in ("rain", "heavy")] + [f"mm {k}" for k in ("site", *NETS)] + ["site_says", "g", "radar", "st", "day", "lead", "tail"]
 I = {k: i for i, k in enumerate(COLS)}
 ST = G = F = OLD = NEW = None
 
 
+def amount(mv, P, t, B):
+    """mm/h as the page shows it: the moved radar's amount kept inside the strongest class that passes its limit (and all below it)"""
+    c = np.zeros(len(mv), int); ok = np.ones(len(mv), bool); out = np.zeros(len(mv))
+    for p, x in zip(P, t): ok &= p >= x; c += ok
+    for k in range(1, len(t) + 1):
+        lo, hi, s = B[k - 1], B[k] if k < len(B) else 30., c == k; out[s] = np.where(mv[s] >= .1, np.clip(mv[s], lo, hi * .999), np.sqrt(lo * hi) if k < len(B) else lo)
+    return out
+
+
 def load(kind, which):
-    z = np.load(os.path.join(HERE, f"{kind}_{which}.npz")); net = N.Big() if kind == "big" else N.Small()
+    z = np.load(os.path.join(HERE, f"{kind}_{which}.npz")); net = (N.Big if kind[:3] == "big" else N.Small)(cin=17 if kind[-1] == "x" else 13)
     net.load_state_dict({k: torch.from_numpy(z[k].astype(np.float32)) for k in z.files}); return net.eval()
 
 
@@ -48,15 +59,19 @@ def day(d):
         pos = {0: (xs, ys)}
         for q in range(1, max(QS) + 1):
             vx, vy = sample_many(U, V, cy, cx, *pos[q - 1]); pos[q] = (pos[q - 1][0] - vx, pos[q - 1][1] - vy)
-        now = pick(b3, xs, ys); P = {0: {k_: (now >= .1, now >= 2) for k_ in KINDS[1:]}}
+        now = pick(b3, xs, ys); P = {0: {k_: (now >= .1, now >= 2) for k_ in KINDS[1:]}}; mm = {0: {k_: now for k_ in KINDS[1:]}}; b3p = lambda q: pick(b3, *pos[q])
+        ang = 2 * np.pi * (t0.hour + t0.minute / 60) / 24; yy, xx = np.mgrid[0:47, 0:47] * 20 + 10.
+        mo = [np.repeat(np.repeat(c.reshape(47, 47).astype(np.float32), 5, 0), 5, 1) for c in sample_many(U, V, cy, cx, xx.ravel(), yy.ravel())]
+        ex = np.stack(mo + [np.full((235, 235), np.sin(ang)), np.full((235, 235), np.cos(ang))]).astype(np.float32)[None]
         for q in QS:
-            x = X[q]; o = old.probs(x[[0, 1, 2, 5, 6, 7, 8, 9, 10]]); P[q] = {"site": (at(o[0]), at(o[1]))}
+            x = X[q]; o = old.probs(x[[0, 1, 2, 5, 6, 7, 8, 9, 10]]); P[q] = {"site": (at(o[0]), at(o[1]))}; oo = [at(c) for c in o]; lim = [old.thr_k[k][q] for k in range(3)]; mm[q] = {"site": amount(b3p(q), oo, lim, [.1, 2, 6])}
             z = np.concatenate([x[:5], x[6:11], np.zeros((2, 235, 235)), x[5:6]]).astype(np.float32)[None]
             with torch.no_grad():
-                for k_, net in zip(KINDS[2:], new): p = torch.sigmoid(net(torch.from_numpy(z))[0]).numpy(); P[q][k_] = (at(p[0]), at(p[3]))
+                for k_, net in zip(KINDS[2:], new): p = torch.sigmoid(net(torch.from_numpy(np.concatenate([z, ex], 1) if k_.endswith("hw") else z))[0]).numpy(); pp = [at(c) for c in p]; P[q][k_] = (pp[0], pp[3]); mm[q][k_] = amount(b3p(q), [oo[0]] + pp[1:], [lim[0]] + [.2] * 5, [.1, .5, 1.2, 2, 6, 13])
         for L in T:
             a, b = L - 10, L - 5; mv = np.maximum(pick(b3, *pos[a]), pick(b3, *pos[b])); c = [mv, mv]
             for k_ in KINDS[1:]: c += [np.maximum(P[a][k_][j], P[b][k_][j]) for j in (0, 1)]
+            c += [(mm[a][k_] + mm[b][k_]) / 12 for k_ in KINDS[1:]]            # mm in the 10 minutes
             says = np.maximum(P[a]["site"][0] * 1., P[b]["site"][0]) >= old.thr[b]
             full = lambda v: np.full(n_, float(v)); rows.append(np.c_[tuple(c) + (says, g[L], fut[L], np.arange(n_), full(d.toordinal()), full(L), full(fold is None))].astype(np.float32))
     print(d, "done", flush=True)
@@ -90,14 +105,26 @@ def report(D, title, gauge):
                 p = X[:, I[f"{k}|{col}"]]; s = np.zeros(len(X), bool)
                 for b in np.unique(db): s[db == b] = p[db == b] >= best(p[db != b], w[db != b])
                 S[k] = s
-            print(f"\n{what} {L} minutes ahead  score (caught/false), wet cases {w.sum()}\n{'':18s}" + "".join(f"{k:>18s}" for k in S) + "   large+ minus site, 90% range by days")
+            print(f"\n{what} {L} minutes ahead  score (caught/false), wet cases {w.sum()}\n{'':18s}" + "".join(f"{k:>18s}" for k in S) + "   minus site, 90% range by days: " + ", ".join(KINDS[2:]))
             for nm, sel in W.items():
                 q = sel[st]
                 if w[q].sum() < 30: print(f"{nm:18s} too few ({w[q].sum()})"); continue
                 cell = lambda s: f"{sc(s[q], w[q]):.1f} ({100 * (s & w)[q].sum() / w[q].sum():.0f}/{100 * (s & ~w)[q].sum() / max(1, s[q].sum()):.0f})"
-                A = np.array([[f(S[k][q & (dy == d)], w[q & (dy == d)]).sum() for k in ("site", "large+") for f in (np.logical_and, np.logical_or)] for d in days])
-                R = A[rng.integers(len(days), size=(1000, len(days)))].sum(1); df = 100 * (R[:, 2] / np.maximum(1, R[:, 3]) - R[:, 0] / np.maximum(1, R[:, 1]))
-                print(f"{nm:18s}" + "".join(f"{cell(s):>18s}" for s in S.values()) + f"   {np.quantile(df, .05):+.1f}..{np.quantile(df, .95):+.1f}   n={w[q].sum()} stations={sel.sum()}", flush=True)
+                A = np.array([[f(S[k][q & (dy == d)], w[q & (dy == d)]).sum() for k in KINDS[1:] for f in (np.logical_and, np.logical_or)] for d in days])
+                R = A[rng.integers(len(days), size=(1000, len(days)))].sum(1); C = 100 * R[:, ::2] / np.maximum(1, R[:, 1::2]); df = C[:, 1:] - C[:, :1]
+                print(f"{nm:18s}" + "".join(f"{cell(s):>18s}" for s in S.values()) + "   " + ", ".join(f"{np.quantile(v, .05):+.1f}..{np.quantile(v, .95):+.1f}" for v in df.T) + f"   n={w[q].sum()} stations={sel.sum()}", flush=True)
+
+
+def amounts(D, title, gauge):
+    """Amounts as shown (rain or dry always by the site's network; the levels by each network), scaled to the measured total of the other days."""
+    print(f"\n===== AMOUNTS, {title}: overlap (sum of the smaller / sum of the larger); score at 1, 3, 6 mm/h; total before scaling"); W = places()
+    for L in LEADS:
+        X = D[(D[:, I["lead"]] == L) & ~np.isnan(D[:, I["g"]])]; g = X[:, I["g"]].astype(float) if gauge else X[:, I["radar"]] / 6.; dy = X[:, I["day"]]; st = X[:, I["st"]].astype(int); days = np.unique(dy); V = {}
+        for k in ("site", *NETS):
+            v = X[:, I[f"mm {k}"]].astype(float); V[k] = v.copy()
+            for d in days: V[k][dy == d] *= g[dy != d].sum() / max(1e-9, v[dy != d].sum())
+        for nm, sel in W.items():
+            q = sel[st]; print(f"{L} min {nm:18s}" + " | ".join(f"{k} {100 * np.minimum(v[q], g[q]).sum() / max(1e-9, np.maximum(v[q], g[q]).sum()):.1f}; " + " ".join(f"{sc(v[q] >= t / 6 - 1e-6, g[q] >= t / 6 - 1e-6):.1f}" for t in (1, 3, 6)) + f"; x{X[q, I[f'mm {k}']].sum() / max(1e-9, g[q].sum()):.2f}" for k, v in V.items()), flush=True)
 
 
 if __name__ == "__main__":
@@ -105,7 +132,7 @@ if __name__ == "__main__":
     d0, d1 = date.fromisoformat(a.d0), date.fromisoformat(a.d1); F = gc.Frames(a.archive); OLD = []
     for p in sorted(glob.glob(os.path.join(ROOT, "model", "folds", "fold*.npz"))):
         md = dl.Model(p); OLD.append(([datetime.strptime(s, "%Y-%m-%d %H:%M") for s in json.loads(md.info)["held_out"]], md))
-    OLD.append(([], dl.Model())); NEW = [[load(k, w) for k in ("small", "big")] for w in ("fold1", "fold2", "fold3", "all")]
+    OLD.append(([], dl.Model())); NEW = [[load(k, w) for k in NETS.values()] for w in ("fold1", "fold2", "fold3", "all")]
     days = [d0 + timedelta(days=k) for k in range((d1 - d0).days + 1)]; days = [d for d in days if any(t.date() == d for t in F.path)]
     if a.radar:
         import nowcast as n
@@ -122,5 +149,7 @@ if __name__ == "__main__":
     print(f"{len(ST)} places, table {D.shape}, {time.time() - t1:.0f}s", flush=True)
     if a.save: np.save(a.save, D)
     gauge = not a.radar; tail = D[:, I["tail"]] > 0
+    amounts(D, "ALL DAYS", gauge)
+    if tail.any() and not tail.all(): amounts(D[tail], "AFTER 17/12", gauge)
     report(D, "ALL DAYS", gauge)
     if tail.any() and not tail.all(): report(D[tail], "ONLY AFTER 17/12 (the site's network against the final new ones)", gauge)
