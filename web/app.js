@@ -1260,7 +1260,7 @@ async function nameThePoint(p) {
 
 // lab mode only: the radar and the forecasts against the IMS rain gauges (gauge_check.py, daily, `gauges` branch)
 const GAUGE_URL = "https://raw.githubusercontent.com/bambiker/hafugeshem/gauges/gauges.json";
-let GAUGES = null, gTip = null;
+let GAUGES = null, gTip = null, gShow = null;
 const G_SEL = { period: "all", metric: "csi", rain: "all", ref: "gauges" };
 const G_LINES = [["adv", "learned", "#2563eb", "הפוגשם"], ["area", "advection", "#0e9384", 'הזזת מכ"ם לפי הרוח'],
                  ["per", "persistence", "#94a3b8", '"מה שהיה הוא שיהיה"'], ["ecm", "ecmwf", "#e8710a", "ECMWF"]];
@@ -1294,8 +1294,10 @@ async function drawGauges() {
       ? `חזק = לפחות ${GAUGES.heavy_mm} מ"מ ב־10 דקות במד.`
       : `גשם = לפחות ${GAUGES.gauge_mm} מ"מ ב־10 דקות במד.`) + `</div>
     <div id="gwrap" style="position:relative"><canvas id="gchart" style="width:100%;height:240px;display:block;touch-action:pan-y"></canvas>
-      <div id="gtip" class="note" style="min-height:1.6em;text-align:center"></div></div>
+      <div id="gx" hidden></div><div id="gtip" hidden dir="rtl"></div></div>
     <div class="legend">${G_LINES.map(([k, , col, nm]) => `<span class="tog${SHOWN.has(k) ? "" : " off"}" data-line="${k}"><span class="sw" style="background:${col}"></span>${nm}</span>`).join("")}</div>`;
+  if (mm) h += `<div class="note" style="margin-top:10px"><b>איך מחושב האחוז?</b> בכל תחנה ובכל 10 דקות משווים שני מספרים: כמה חזינו וכמה ירד. סוכמים את הקטן מהשניים בכל המקרים, ומחלקים בסכום של הגדול מהשניים.
+    <br>חזינו 2 מ"מ וירד 1 מ"מ: 50%. חזינו 1 מ"מ וירדו 2 מ"מ: גם 50%. חזינו גשם ולא ירד, או להפך: 0%. כשהיה יבש וגם חזינו יבש, זה לא נספר.</div>`;
   const td = v => `<td style="padding:2px 6px">${v == null ? "–" : Math.round(v) + "%"}</td>`, th = t => `<th style="text-align:right;font-weight:600;padding:2px 6px">${t}</th>`;
   const row = (nm, k) => { if (mm) return `<tr><td>${nm}</td>${td(D.now[k]?.[0])}<td>${D.now[k] ? "פי " + D.now[k][1].toFixed(2) : "–"}</td></tr>`;
     const o = S.now[k], n = heavy ? D.now[k] : o.n;
@@ -1320,13 +1322,27 @@ async function drawGauges() {
     v.forEach((q, i) => { if (q != null) { on ? g.lineTo(x(L[i]), y(q)) : g.moveTo(x(L[i]), y(q)); on = true; } }); g.stroke();
     v.forEach((q, i) => { if (q != null) { g.beginPath(); g.arc(x(L[i]), y(q), 3, 0, 7); g.fill(); } });
   });
-  const tip = document.getElementById("gtip");
-  const show = i => { gTip = i; tip.innerHTML = i == null ? "געו בגרף כדי לראות את האחוזים" : `<b>${L[i]} דק':</b> ` +
-    lines.filter(l => l[2][i] != null).sort((a, b) => b[2][i] - a[2][i]).map(l => `<span style="white-space:nowrap"><span class="sw" style="display:inline-block;background:${l[1]}"></span> ${l[0]} <b>${l[2][i].toFixed(1)}%</b></span>`).join(" · "); };
+  // the balloon: as on the main chart, with its looks
+  const tip = document.getElementById("gtip"), gx = document.getElementById("gx");
+  tip.style.cssText = document.getElementById("vertip").style.cssText; gx.style.cssText = document.getElementById("verx").style.cssText;
+  const show = i => {
+    gTip = i;
+    const rows = i == null ? [] : lines.filter(l => l[2][i] != null).sort((a, b) => b[2][i] - a[2][i]);
+    tip.hidden = gx.hidden = !rows.length;
+    if (!rows.length) return;
+    tip.innerHTML = `<b>${L[i]} דקות קדימה</b>` + rows.map(([nm, col, v]) =>
+      `<div><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${col};margin-left:6px"></span>${nm}: <b>${v[i].toFixed(1)}%</b></div>`).join("");
+    const px = x(L[i]), tw = tip.offsetWidth;
+    gx.style.left = px + "px";
+    tip.style.left = (px + 12 + tw < W ? px + 12 : Math.max(0, px - 12 - tw)) + "px";
+  };
+  gShow = show;
   c.onpointermove = c.onpointerdown = e => { const px = e.clientX - c.getBoundingClientRect().left;
     show(L.reduce((b, t, i) => Math.abs(x(t) - px) < Math.abs(x(L[b]) - px) ? i : b, 0)); };
+  c.onpointerleave = e => { if (e.pointerType === "mouse") show(null); };
   show(gTip);
 }
+document.addEventListener("pointerdown", e => { if (gShow && document.getElementById("gwrap") && !e.target.closest("#gwrap")) gShow(null); });
 document.getElementById("gaugelab")?.addEventListener("click", e => {
   const b = e.target.closest(".seg button"); if (!b) return;
   const k = b.parentElement.dataset.g; G_SEL[k] = b.dataset.v;
