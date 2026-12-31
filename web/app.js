@@ -839,10 +839,8 @@ function radarOff() {
     : "השירות המטאורולוגי מפעיל את מכ\"ם הגשם רק בעונת הגשמים, ובקיץ כמעט אין פה גשם. נתראה בחורף 🌧️") + last;
   document.getElementById("chart").style.display = "none";
   document.querySelector(".chartbox").style.display = "none";
-  document.getElementById("motion").textContent = "";
-  map = makeMap().setView([31.9, 34.95], 8);
-  map.attributionControl.setPrefix(false);
-  addBackground(map);
+  // nothing to show on the map or to say about a place: no map, no player, no tips about them, no place buttons
+  for (const e of [document.querySelector(".mapcard"), document.getElementById("motion").closest(".card"), document.getElementById("locate")?.parentElement]) if (e) e.style.display = "none";
   window.lastSentence = null;
   // back to the forecast by itself when the radar is on again
   setInterval(async () => { try { if ((await (await getData()).json()).radar_active) location.reload(); } catch (e) { console.error(e); } }, 120000);
