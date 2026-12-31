@@ -821,10 +821,12 @@ function addBackground(m) {
 
 function radarOff() {
   const last = META.radar_last ? ` (התמונה האחרונה: ${META.radar_last.slice(8, 10)}/${META.radar_last.slice(5, 7)} ${META.radar_last.slice(11, 16)})` : "";
+  const month = new Date().getMonth() + 1, fault = month >= 11 || month <= 4;     // in the rainy months it is not the summer break
   document.getElementById("hero").className = "card hero dry";
-  document.getElementById("label").textContent = "🏖️ המכ\"ם בחופשת קיץ";
+  document.getElementById("label").textContent = fault ? "📡 המכ\"ם לא משדר כרגע" : "🏖️ המכ\"ם בחופשת קיץ";
   document.getElementById("big").textContent = "";
-  document.getElementById("detail").textContent = "השירות המטאורולוגי מפעיל את מכ\"ם הגשם רק בעונת הגשמים, ובקיץ כמעט אין פה גשם. נתראה בחורף 🌧️" + last;
+  document.getElementById("detail").textContent = (fault ? "יש תקלה או תחזוקה במכ\"ם הגשם של השירות המטאורולוגי, ובלעדיו אי אפשר לתת תחזית לשעה הקרובה. הדף יתעדכן לבד כשהמכ\"ם יחזור 🙏"
+    : "השירות המטאורולוגי מפעיל את מכ\"ם הגשם רק בעונת הגשמים, ובקיץ כמעט אין פה גשם. נתראה בחורף 🌧️") + last;
   document.getElementById("chart").style.display = "none";
   document.querySelector(".chartbox").style.display = "none";
   document.getElementById("motion").textContent = "";
@@ -832,6 +834,8 @@ function radarOff() {
   map.attributionControl.setPrefix(false);
   addBackground(map);
   window.lastSentence = null;
+  // back to the forecast by itself when the radar is on again
+  setInterval(async () => { try { if ((await (await getData()).json()).radar_active) location.reload(); } catch (e) { console.error(e); } }, 120000);
 }
 
 async function init() {
