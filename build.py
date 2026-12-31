@@ -101,6 +101,7 @@ print(f"radar source: {source}, {len(sources)} frames, newest {newest}")
 
 
 # ---------------- verification (verify.py) ----------------
+AMOUNTS = dl.Model(dl.AMOUNT_PATH)
 from verify import LEADS, KEYS, zero, sample_many, box_mean, verify_each, summarise, load_stats, load_land, merge_days, DL
 ARCHIVE_WET_FRAC = 0.001                    # the rule train_dl.py uses to skip dry origins
 from verify import SMOOTH_FRAMES, SMOOTH_PASSES
@@ -250,14 +251,26 @@ if radar_active:
                                 use_terrain=DL.terrain)
             leads = sorted(feats)
             PK = {L: DL.probs(feats[L]) for L in leads}                 # (classes, h, w): rain, then intensity
-            nk = len(DL.adv_thrs)
+            nk, mms, thr_k = len(DL.adv_thrs), DL.classes_mm, [[DL.thr_k[k][L] for L in leads] for k in range(len(DL.adv_thrs))]
+            # how hard it rains: six levels by the amounts network, when the last half hour has no holes. Rain or dry
+            # stays the site's own answer (the first class)
+            if AMOUNTS.ok and DL.terrain and len(allf) >= 7 and all((allf[-1][0] - allf[-1 - l // 5][0]) == timedelta(minutes=l) for l in dl.AMOUNT_LAGS):
+                try:
+                    fa = dl.features({l: allf[-1 - l // 5][1] for l in dl.AMOUNT_LAGS}, U, V, cy, cx, sample_many, use_terrain=True, lags=dl.AMOUNT_LAGS)
+                    # rounded a little, and tiny chances dropped: a third of the file size
+                    tidy = lambda p: np.where(p < 0.03, 0, np.round(p * 255 / 3) * 3 / 255)
+                    PK = {L: np.concatenate([PK[L][:1], tidy(dl.amount_probs(AMOUNTS, fa[L]))]) for L in leads}
+                    nk, mms = len(AMOUNTS.classes_mm), AMOUNTS.classes_mm
+                    thr_k = thr_k[:1] + [[AMOUNTS.thr[L] for L in leads]] * (nk - 1)
+                except Exception as e:
+                    print("six levels of rain: not made:", e)
             P = np.concatenate([PK[L][k] for k in range(nk) for L in leads], axis=0)   # class-major, then lead
             lname = f"learned_{allf[-1][0]:%Y%m%d%H%M}.png"
             Image.fromarray((np.clip(P, 0, 1) * 255).round().astype(np.uint8), "L").save(os.path.join(out, "data", lname), optimize=True)
             meta["learned"] = {"file": "data/" + lname, "leads": leads, "thr": [round(DL.thr[L], 4) for L in leads],
                                "ds": dl.DS, "w": int(P.shape[1]), "h": int(P.shape[0] // (len(leads) * nk)),
-                               "classes": nk, "thr_k": [[round(DL.thr_k[k][L], 4) for L in leads] for k in range(nk)],
-                               "classes_mm": DL.classes_mm}
+                               "classes": nk, "thr_k": [[round(v, 4) for v in row] for row in thr_k],
+                               "classes_mm": mms}
         except Exception as e:
             print("learned forecast: not made:", e)
 
@@ -282,7 +295,7 @@ if radar_active:
                 return float(v)
             c = rainfix.apply(fix, np.full(f0.shape, v, np.float32), m.RAIN_MM)
             return float(np.median(c[c > 0])) if (c > 0).any() else float(v)
-        L_["classes_shown_mm"] = [round(corrected(v), 2) for v in L_["classes_mm"]]
+        L_["classes_shown_mm"] = [round(float(v), 2) for v in np.maximum.accumulate([corrected(v) for v in L_["classes_mm"]])]
         wet0 = shown0[shown0 >= m.RAIN_MM]           # a high percentile, not the max: one clutter pixel is not rain
         L_["max_now_mm"] = round(float(np.percentile(wet0, 99.5)), 1) if wet0.size else 0.0
 

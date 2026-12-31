@@ -21,6 +21,8 @@ DS = 4
 ZERO_DB = -15.0
 LAGS = (0, 5, 10)                 # minutes before the origin
 LEADS = list(range(5, 61, 5))
+AMOUNT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model", "amounts.npz")      # see amount_probs
+AMOUNT_LAGS = (0, 5, 10, 20, 30)
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model", "dl.npz")
 TERRAIN_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model", "terrain.npz")   # terrain.py
 N_TERRAIN = 5                     # extra channels when the model uses the ground (see features)
@@ -46,8 +48,8 @@ def to_db(mm):
     return np.where(mm >= 0.1, 10 * np.log10(np.maximum(mm, 0.1)), ZERO_DB)
 
 
-def features(frames, U, V, cy, cx, sample_many, leads=LEADS, at_origin=None, use_terrain=False):
-    """frames: {lag_minutes: full-res mm field} for LAGS. Returns {lead: array (C, h, w)} on the coarse grid.
+def features(frames, U, V, cy, cx, sample_many, leads=LEADS, at_origin=None, use_terrain=False, lags=None):
+    """frames: {lag_minutes: full-res mm field} for LAGS (or lags). Returns {lead: array (C, h, w)} on the coarse grid.
     at_origin(lead, xs, ys), if given, is called with each coarse cell's trajectory origin (full-res pixels) and its
     results are returned as a second dict {lead: (h, w)} (training uses it to score other methods on the same cells).
     use_terrain adds the ground the rain crosses on its way to each cell (heights in km):
@@ -58,7 +60,8 @@ def features(frames, U, V, cy, cx, sample_many, leads=LEADS, at_origin=None, use
     h, w = next(iter(cf.values())).shape
     yy, xx = np.mgrid[0:h, 0:w]
     xs, ys = (xx.ravel() + 0.5) * DS, (yy.ravel() + 0.5) * DS
-    need = max(leads) + max(LAGS)
+    lags = lags or LAGS
+    need = max(leads) + max(lags)
     pos = {0: (xs.copy(), ys.copy())}
     for minute in range(1, need + 1):
         vx, vy = sample_many(U, V, cy, cx, xs, ys)
@@ -77,7 +80,7 @@ def features(frames, U, V, cy, cx, sample_many, leads=LEADS, at_origin=None, use
     out = {}
     for lead in leads:
         ch = []
-        for lag in LAGS:
+        for lag in lags:
             px, py = pos[lead + lag]
             ch.append(ndimage.map_coordinates(cf[lag], [py / DS - 0.5, px / DS - 0.5], order=1, mode="nearest").reshape(h, w))
         ch.append(np.full((h, w), lead / 60.0))
@@ -141,3 +144,13 @@ class Model:
     def prob(self, x):
         """Probability of rain (>= RAIN_MM)."""
         return self.probs(x, monotone=False)[0]
+
+
+def amount_probs(net, x):
+    """How hard it rains, where the site's own network says rain: chance of at least 0.5, 1.2, 2, 6 and 13 mm/h (raw radar
+    scale). net: Model(AMOUNT_PATH), learned on three winters; x: features with AMOUNT_LAGS and the ground.
+    It never decides rain or dry. Against the gauges (17/11-30/12/2026, days it had not learned from) the amounts shown
+    overlap the measured ones better than with the site's three classes: 34.5 against 31.7 half an hour ahead, 26.3
+    against 23.1 an hour ahead (experiment/unet_check.py)."""
+    unseen = np.zeros((2,) + x.shape[1:], np.float32)      # "the low scan sees nothing here": only in the old winters' pictures
+    return net.probs(np.concatenate([x[:5], x[6:11], unseen, x[5:6]]), monotone=False)[1:]

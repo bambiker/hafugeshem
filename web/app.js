@@ -98,7 +98,7 @@ function learnedP(lead, x, y, cls = 0) {  // probability (0..1) of a class at a 
   return (P[q] * (1 - ax) * (1 - ay) + P[q + 1] * ax * (1 - ay) + P[q + w] * (1 - ax) * ay + P[q + w + 1] * ax * ay) / 255;
 }
 const learnedRain = (lead, x, y) => { const p = learnedP(lead, x, y); return p === null ? null : p >= LEARN.thr[LEARN.leads.indexOf(lead)]; };
-// intensity: 0 dry, 1 rain, 2 moderate, 3 strong (each class needs the ones below it)
+// intensity: 0 dry, 1 rain, then each stronger class (META.learned.classes_mm; each needs the ones below it)
 function learnedClass(lead, x, y) {
   const n = LEARN.classes || 1, k = LEARN.leads.indexOf(lead);
   let c = 0;
@@ -551,11 +551,13 @@ async function makeForecastFrames(stale) {              // one frame at a time; 
 }
 
 // The map draws the learned forecast as rain cells, like a real radar, not as smooth areas: in each ~29 km block
-// it keeps as much rain as the model expects (sum of its probabilities x CELL_GAIN, so the wet area matches the
+// it keeps as much rain as the model expects (sum of its probabilities x its gain in CELL_GAINS, so the wet area matches the
 // real one), placed where the moved radar has cells, else in a cell-sized pattern that moves with the wind.
-// Checked on 40 rain events: as good as the smooth drawing within 10 km at every lead, better for moderate rain (gains set again on 24 events for each new model).
+// Checked on 40 rain events: as good as the smooth drawing within 10 km at every lead, better for moderate rain (gains set again on 24 events for each new model; the six on
+// 12 moments of the storm of 28-29/12/2026, and on 7 others they were as good or better than the three at every lead).
 // The words at the pin keep the smooth probability (more exact there); pinCells() makes the map agree with them.
-const CELL_BLOCK = 48, CELL_GAIN = [1, 1.2, 1.2], CELL_ADV = 0.6, CELL_NOISE = 0.12, CELL_MINP = [0.15, 0.05, 0.05];   // per class
+const CELL_BLOCK = 48, CELL_ADV = 0.6, CELL_NOISE = 0.12, CELL_MINP = { 3: 0.05, 6: 0.02 },
+  CELL_GAINS = { 3: [1, 1.2, 1.2], 6: [1, 1.25, 1.5, 2, 3, 3] };   // per class, by the number of classes (six since 31/12/2026)
 let NOISE = null;
 function cellNoise(w, h) {
   if (NOISE && NOISE.length === w * h) return NOISE;
@@ -582,10 +584,12 @@ function cellFrame(lv, nz, m) {
   const pf = new Float32Array(w * h), cls = new Uint8Array(w * h), allowed = new Uint8Array(w * h).fill(1);
   const BINS = 512, LO = -1, HI = 2.2, hist = new Uint32Array(BINS), sc = new Float32Array(CELL_BLOCK * CELL_BLOCK);
   for (let c = 0; c < n; c++) {
-    const o = (c * nl + k) * cw * ch;
+    const o = (c * nl + k) * cw * ch, minp = c ? CELL_MINP[n] || 0.05 : 0.15, gain = (CELL_GAINS[n] || [])[c] || 1.2;
+    if (c && !allowed.includes(1)) break;         // nothing this strong anywhere: done
     for (let y = 0; y < h; y++) {                 // this class's probability on the full grid, bilinear
       const fy = Math.min(Math.max(y / ds - 0.5, 0), ch - 1.001), j = fy | 0, ay = fy - j, r0 = o + j * cw, r1 = r0 + cw;
       for (let x = 0; x < w; x++) {
+        if (c && !allowed[y * w + x]) continue;   // stronger classes only where the weaker one is drawn
         const fx = Math.min(Math.max(x / ds - 0.5, 0), cw - 1.001), i0 = fx | 0, ax = fx - i0;
         const top = P[r0 + i0] + (P[r0 + i0 + 1] - P[r0 + i0]) * ax, bot = P[r1 + i0] + (P[r1 + i0 + 1] - P[r1 + i0]) * ax;
         pf[y * w + x] = (top + (bot - top) * ay) / 255;
@@ -595,16 +599,22 @@ function cellFrame(lv, nz, m) {
     for (let by = 0; by < h; by += CELL_BLOCK) for (let bx = 0; bx < w; bx += CELL_BLOCK) {
       const y1 = Math.min(h, by + CELL_BLOCK), x1 = Math.min(w, bx + CELL_BLOCK);
       let sum = 0, cnt = 0, q = 0;
+      if (c) {                                    // expected amount in the block, from the coarse cells: the same sum, faster
+        const cy1 = Math.min(ch, Math.ceil(y1 / ds)), cx1 = Math.min(cw, Math.ceil(x1 / ds));
+        for (let j = Math.floor(by / ds); j < cy1; j++) for (let i = Math.floor(bx / ds); i < cx1; i++) sum += P[o + j * cw + i];
+        sum *= ds * ds / 255;
+        if (Math.round(sum * gain) < 1) continue;
+      }
       hist.fill(0);
       for (let y = by; y < y1; y++) for (let x = bx; x < x1; x++, q++) {
         const i = y * w + x, p = pf[i];
-        sum += p;
-        if (!allowed[i] || p < CELL_MINP[c]) { sc[q] = -Infinity; continue; }
+        if (!c) sum += p;
+        if (!allowed[i] || p < minp) { sc[q] = -Infinity; continue; }
         const v = p + (mm[i] >= thr ? CELL_ADV : 0) + CELL_NOISE * nz[i];
         sc[q] = v; cnt++;
         hist[Math.min(BINS - 1, Math.max(0, ((v - LO) / (HI - LO) * BINS) | 0))]++;
       }
-      let want = Math.min(cnt, Math.round(sum * CELL_GAIN[c]));
+      let want = Math.min(cnt, Math.round(sum * gain));
       if (!want) continue;
       let cut = BINS - 1, got = hist[cut];      // the score above which the block's wanted number of pixels lie
       while (got < want && cut > 0) got += hist[--cut];
