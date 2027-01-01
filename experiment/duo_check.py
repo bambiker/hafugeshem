@@ -33,7 +33,7 @@ def day(d):
     xs = np.array([s["px"] for s in ST], float); ys = np.array([s["py"] for s in ST], float); cyx = [np.clip(ys / 4 - .5, 0, 233.9), np.clip(xs / 4 - .5, 0, 233.9)]
     pick = lambda f, x, y: f[np.clip(np.round(y).astype(int), 0, f.shape[0] - 1), np.clip(np.round(x).astype(int), 0, f.shape[1] - 1)]
     at = lambda c: ndimage.map_coordinates(c, cyx, order=1); rains = lambda v: np.where(v >= m.RAIN_MM, v, 0); full = lambda v: np.full(n_, float(v))
-    for k in range(0, 1440, 20):
+    for k in range(0, 1440, STEP):
         t0 = start + timedelta(minutes=k)
         if not all(t0 - j * five in F for j in range(7)): continue
         T = [L for L in LEADS if t0 + timedelta(minutes=L - 10) in F and t0 + timedelta(minutes=L - 5) in F]
@@ -116,11 +116,24 @@ def report(D):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--archive", action="append"); ap.add_argument("--composites"); ap.add_argument("--from", dest="d0"); ap.add_argument("--to", dest="d1"); ap.add_argument("--fake", action="store_true"); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--archive", action="append"); ap.add_argument("--composites"); ap.add_argument("--from", dest="d0"); ap.add_argument("--to", dest="d1"); ap.add_argument("--fake", action="store_true")
+    ap.add_argument("--proxy", action="store_true", help="no gauges: the composite itself at 400 land points stands for them"); ap.add_argument("--step", type=int, default=20); ap.add_argument("--jobs", type=int, default=4); a = ap.parse_args()
     d0, d1 = date.fromisoformat(a.d0), date.fromisoformat(a.d1); F = gc.Frames(a.archive); NETS = gc.Networks(os.path.join(ROOT, "model")); WH = ("fold1", "fold2", "fold3", "all")
     SMALL = [load(N.Small, f"small_{w}") for w in WH]; DUO = [{k: [load(Q.Duo, f"{f}_{w}") for f in v] for k, v in SETS.items()} for w in WH]
     days = [d0 + timedelta(days=k) for k in range((d1 - d0).days + 1)]; days = [d for d in days if any(t.date() == d for t in F.path)]
-    if a.fake:
+    STEP = a.step
+    if a.proxy:
+        from verify import on_land
+        fx = gc.Corrections(F, gc.Composites(a.composites)); rg = np.random.default_rng(0); gy, gx = np.nonzero(on_land(*np.meshgrid(np.arange(940), np.arange(940))) & fx.inside)
+        k = rg.choice(len(gy), 400, replace=False); ST = [{"id": i, "px": float(gx[j]), "py": float(gy[j])} for i, j in enumerate(k)]; G = {i: {} for i in range(400)}
+        import nowcast as n0
+        my = lambda y: n0.merc_y(n0.N) - y / 940 * (n0.merc_y(n0.N) - n0.merc_y(n0.S)); LA = np.linspace(n0.S, n0.N, 4001); MY = np.array([n0.merc_y(v) for v in LA])
+        for s in ST: s["lat"], s["lon"] = float(np.interp(my(s["py"]), MY, LA)), n0.W + s["px"] / 940 * (n0.E - n0.W)
+        for c in sorted(fx.C.zips):
+            if c.date() in days:
+                v = fx.on_site(c); v = ndimage.uniform_filter(v, 3)
+                for s in ST: x = v[int(s["py"]), int(s["px"])]; G[s["id"]][c] = max(.1, float(x) / 6) if x >= .3 else 0.
+    elif a.fake:
         rg = np.random.default_rng(0); ST = [{"id": i, "px": rg.uniform(380, 560), "py": rg.uniform(300, 640)} for i in range(60)]; G = {i: {} for i in range(60)}
         for s in ST: s["lat"], s["lon"] = 33.3 - (s["py"] - 300) / 110, 34.3 + (s["px"] - 380) / 120
         for t in F.path:
@@ -134,11 +147,16 @@ if __name__ == "__main__":
             if ST: break
             print("  no station list; again in 3 minutes", flush=True); time.sleep(180)
         if not ST: raise SystemExit("the gauge API does not answer")
-        G = gc.gauge_series(ST, tok, d0, d1)
+        G, t_end = {}, time.time() + 7200               # the service answers on and off: keep what came, ask only the others again
+        for tr in range(8):
+            miss = [s for s in ST if not G.get(s["id"])]
+            if len(miss) <= (.1 if tr < 3 else .3) * len(ST) or time.time() > t_end: break
+            if tr: print(f"  {len(miss)} stations missing; again in 10 minutes", flush=True); time.sleep(600)
+            G.update({k: v for k, v in gc.gauge_series(miss, tok, d0, d1).items() if v})
         if sum(1 for v in G.values() if v) < gc.MIN_ANSWERED * len(ST): raise SystemExit("too few stations answered")
     def init():
         global C
         C = gc.Composites(a.composites)
     t1 = time.time()
-    with Pool(min(4, os.cpu_count() or 1), init) as p: D = np.concatenate(p.map(day, days, chunksize=1))
+    with Pool(min(a.jobs, os.cpu_count() or 1), init) as p: D = np.concatenate(p.map(day, days, chunksize=1))
     print(f"table {D.shape} ({time.time() - t1:.0f}s)", flush=True); report(D)
