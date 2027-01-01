@@ -1,6 +1,6 @@
-# The radar and the forecasts against the IMS rain gauges (lab section of the site). Daily for the last days;
+# The radar and the forecasts against the IMS rain gauges (in the accuracy box of the site). Daily for the last days;
 # by hand with from=YYYY-MM-DD to fill the past (as far back as the radar archive and the composites go).
-# Results on the `gauges` branch (one JSON per day + gauges.json, which the page reads in lab mode).
+# Results on the `gauges` branch (one JSON per day + gauges.json, which the page reads).
 name: Gauge check
 on:
   schedule:

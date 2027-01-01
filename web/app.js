@@ -1009,17 +1009,6 @@ function verData() {
 }
 document.getElementById("verdetails")?.addEventListener("toggle", e => { if (e.target.open && typeof drawVerification === "function") { drawVerification(); track("open_accuracy"); } });
 
-// lab mode: experimental lines meant only for the site owner for now. Turned on once per device with ?lab=1
-// (and off with ?lab=0); remembered on that device.
-const LAB = (() => {
-  try {
-    const q = new URLSearchParams(location.search).get("lab");
-    if (q === "1") localStorage.setItem("lab", "1");
-    if (q === "0") localStorage.removeItem("lab");
-    return localStorage.getItem("lab") === "1";
-  } catch (e) { return false; }
-})();
-
 // which lines of the accuracy chart are shown (a tap on the legend hides one). Remembered on this device.
 const DEFAULT_LINES = ["adv", "area", "per", "ecm"];
 const SHOWN = new Set((() => { try { return JSON.parse(localStorage.getItem("lines4")) || DEFAULT_LINES; } catch (e) { return DEFAULT_LINES; } })());
@@ -1258,7 +1247,7 @@ async function nameThePoint(p) {
 })();
 
 
-// lab mode only: the radar and the forecasts against the IMS rain gauges (gauge_check.py, daily, `gauges` branch)
+// the forecasts (and the radar itself) against the IMS rain gauges (gauge_check.py, a few times a day, `gauges` branch)
 const GAUGE_URL = "https://raw.githubusercontent.com/bambiker/hafugeshem/gauges/gauges.json";
 let GAUGES = null, gTip = null, gShow = null;
 const G_SEL = { period: "all", metric: "csi", rain: "all", ref: "gauges" };
@@ -1270,18 +1259,20 @@ const gScore = (n, metric) => {
 };
 async function drawGauges() {
   const el = document.getElementById("gaugelab");
-  if (!LAB || !el) return;
+  if (!el) return;
   el.hidden = false;
   if (!GAUGES) {
-    el.textContent = "🧪 טוען בדיקה מול מדי הגשם…";
+    el.textContent = "🪣 טוען את הבדיקה מול מדי הגשם…";
     try { GAUGES = await (await fetch(GAUGE_URL + "?t=" + Math.floor(Date.now() / 600000))).json(); }
-    catch (e) { el.textContent = "🧪 הבדיקה מול מדי הגשם עוד לא זמינה"; return; }
+    catch (e) { el.textContent = "🪣 הבדיקה מול מדי הגשם לא זמינה כרגע. נסו שוב עוד מעט."; return; }
   }
+  const gRadarOpen = document.getElementById("gradar")?.open;       // the page is drawn anew on every tap
   const S = GAUGES[G_SEL.period], mm = G_SEL.metric === "mm", heavy = !mm && G_SEL.rain === "heavy", D = mm ? S.shown : heavy ? S.heavy : S;
   const dd = d => d ? d.slice(8, 10) + "/" + d.slice(5, 7) : "?";
   const seg = (key, opts) => `<span class="seg" data-g="${key}">` + opts.map(([v, t]) =>
     `<button data-v="${v}" class="${G_SEL[key] === v ? "on" : ""}">${t}</button>`).join("") + `</span>`;
-  let h = `<b>🧪 מול מדי הגשם של השמ"ט</b> (רק במצב מעבדה)
+  let h = `<b>🪣 ומול מדי הגשם על הקרקע?</b>
+    <div class="note">המכ"ם רואה גשם בעננים, ומד גשם מודד מה שבאמת ירד. לכן זה מבחן קשה יותר, והאחוזים בו אחרים מאלה שבגרף למעלה.</div>
     <div class="row" style="margin:8px 0">${mm ? seg("ref", [["gauges", "מול המדים"], ["radar", 'מול המכ"ם']]) : seg("rain", [["all", "כל הגשם"], ["heavy", "רק גשם חזק"]])}
     ${seg("metric", [["csi", "הצלחה"], ["pod", "תפסנו"], ["far", "שווא"], ["mm", "כמות"]])}
     ${seg("period", [["week", "7 ימים"], ["all", "מההתחלה"]])}</div>`;
@@ -1302,11 +1293,11 @@ async function drawGauges() {
   const row = (nm, k) => { if (mm) return `<tr><td>${nm}</td>${td(D.now[k]?.[0])}<td>${D.now[k] ? "פי " + D.now[k][1].toFixed(2) : "–"}</td></tr>`;
     const o = S.now[k], n = heavy ? D.now[k] : o.n;
     return `<tr><td>${nm}</td>${td(gScore(n, "csi"))}${td(gScore(n, "pod"))}${td(gScore(n, "far"))}${heavy ? "" : `<td>פי ${(o.sum_x / (o.sum_g || 1)).toFixed(2)}</td>`}</tr>`; };
-  h += `<div style="margin-top:12px"><b>המכ"ם עצמו מול המדים</b></div><table style="border-collapse:collapse;width:100%;margin:4px 0">
+  h += `<details id="gradar" style="margin-top:12px"${gRadarOpen ? " open" : ""}><summary style="cursor:pointer"><b>ומה עם המכ"ם עצמו?</b></summary><table style="border-collapse:collapse;width:100%;margin:4px 0">
     <tr>${(mm ? ["", "חפיפה", 'סה"כ מול המד'] : ["", "הצלחה", "תפס", "שווא", ...(heavy ? [] : ["כמות"])]).map(th).join("")}</tr>${row('מכ"ם גולמי', "raw")}${mm ? row('מכ"ם באתר, אחרי הכיול', "corrected") : ""}${row('מכ"ם משולב', "composite")}</table>
     <div class="note">המכ"ם המשולב כבר מתוקן לפי המדים, אז הוא לא נבחן כאן באופן בלתי תלוי.` +
     (mm ? " כל הכמויות הן כמו שמוצגות באתר, אחרי הכיול. מול המכ\"ם: התחזית מול התמונה המכוילת שהגיעה אחר כך, באותן תחנות." : "") +
-    (S.learned_in_training_days ? ` ⚠️ ${S.learned_in_training_days} מהימים היו באימון של הפוגשם, ושם הציון שלו אופטימי.` : "") + `</div>`;
+    (S.learned_in_training_days ? ` ⚠️ ${S.learned_in_training_days} מהימים היו באימון של הפוגשם, ושם הציון שלו אופטימי.` : "") + `</div></details>`;
   el.innerHTML = h;
   // the chart: the same four lines and colours as the main one
   const c = document.getElementById("gchart"), dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;

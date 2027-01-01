@@ -1,4 +1,4 @@
-"""Check the radar and the forecasts against the IMS rain gauges (the ground truth), for the lab section.
+"""Check the radar and the forecasts against the IMS rain gauges (the ground truth), for the accuracy box.
 
 For every 10 minutes and every IMS station with a rain gauge (API: api.ims.gov.il, key in IMS_API_TOKEN):
   now:       the raw radar (its two scans of those 10 minutes, as rainfix.window) and the IMS composite
