@@ -1,0 +1,65 @@
+# Background trial (experiment/shadow.py): the network that also learned the composite, and the amounts calibrated to the
+# gauges, next to the site's own methods while it rains. On a machine of its own: the site neither waits for it nor shows it.
+# Results on the `shadow` branch. "fit" once, before it starts; "report" after the rain, against the gauges.
+name: Background trial
+on:
+  schedule:
+    - cron: "7,37 * * * *"        # ends within seconds when it is dry
+  workflow_dispatch:
+    inputs:
+      what: { type: choice, options: [live, fit, report], default: live }
+      from: { default: "2027-01-01", description: "report: from this day" }
+permissions:
+  contents: write
+concurrency:
+  group: shadow-${{ inputs.what || 'live' }}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OPENBLAS_NUM_THREADS: 1
+      WHAT: ${{ inputs.what || 'live' }}
+      FROM: ${{ inputs.from }}
+      URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+    steps:
+      - name: Is it raining? (the site's run saves radar frames only around rain)
+        id: rain
+        run: |
+          last=$(gh api "repos/${{ github.repository }}/commits/archive" --jq .commit.committer.date)
+          age=$(( ($(date +%s) - $(date -d "$last" +%s)) / 60 )); echo "last rainy frame saved $age minutes ago"
+          if [ "$WHAT" != live ] || [ "$age" -lt 40 ]; then echo "go=1" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.rain.outputs.go
+        uses: actions/checkout@v4
+      - if: steps.rain.outputs.go
+        uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - if: steps.rain.outputs.go
+        run: |
+          pip install -q -r requirements.txt requests scikit-learn==1.8.0 joblib
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          if git ls-remote --exit-code --heads "$URL" shadow >/dev/null; then git clone --quiet --depth 1 --branch shadow "$URL" shadowdir
+          else mkdir shadowdir && cd shadowdir && git init --quiet -b shadow && git remote add origin "$URL"; fi
+      - name: While it rains
+        if: steps.rain.outputs.go && env.WHAT == 'live'
+        env: { IMS_USER: "${{ secrets.IMS_USER }}", IMS_PASS: "${{ secrets.IMS_PASS }}" }
+        run: |
+          git clone --quiet --depth 1 --branch archive "$URL" arch_live
+          python -W ignore experiment/shadow.py live arch_live shadowdir 5.5
+      - name: Fit once
+        if: env.WHAT == 'fit'
+        env: { IMS_API_TOKEN: "${{ secrets.IMS_API_TOKEN }}" }
+        run: |
+          git clone --quiet --depth 1 --branch archive "$URL" arch_live; git clone --quiet --depth 1 --branch archive-hybrid "$URL" arch_hybrid
+          mkdir zips && gh release download composite -R "${{ github.repository }}" -p "composite-*.zip" -D zips
+          python -W ignore experiment/shadow_fit.py shadowdir --archive arch_live --archive arch_hybrid --composites zips --from 2026-11-17 --to 2026-12-30
+      - name: Against the gauges
+        if: env.WHAT == 'report'
+        env: { IMS_API_TOKEN: "${{ secrets.IMS_API_TOKEN }}" }
+        run: python -W ignore experiment/shadow.py report shadowdir --from "$FROM"
+      - name: Save
+        if: always() && steps.rain.outputs.go
+        run: |
+          cd shadowdir; git add -A; git diff --cached --quiet && exit 0
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Background trial"; git pull -q --rebase origin shadow || true; git push -q origin shadow
