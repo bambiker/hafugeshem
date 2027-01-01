@@ -13,6 +13,9 @@ import numpy as np, torch
 from scipy import ndimage
 import gauge_check as gc, nowcast2 as m, dl, net as N, duo as Q
 from verify import sample_many
+try:
+    import ecf; ECM = ecf.load(os.path.join(HERE, "ec")) if glob.glob(os.path.join(HERE, "ec", "*.npz")) else None
+except ImportError: ECM = None
 torch.set_num_threads(1)                    # before the work is split into processes, or they hang
 
 five = timedelta(minutes=5); LEADS = (10, 30, 60); QS = sorted({q for L in LEADS for q in (L - 10, L - 5) if q}); LATE = 20
@@ -59,8 +62,10 @@ def day(d):
             z = np.concatenate([x[:5], x[6:11], np.zeros((2, 235, 235)), x[5:6]]).astype(np.float32); e = np.stack([E[q], np.ones((235, 235))] if E is not None else [np.zeros((235, 235))] * 2).astype(np.float32)
             with torch.no_grad():
                 p = torch.sigmoid(SMALL[w](torch.from_numpy(z[None])))[0].numpy(); P[q]["small+"] = (at(p[0]), at(p[3]))
+                w_ = ecf.field(t0 + timedelta(minutes=q), ECM) if ECM else None
+                w_ = np.zeros((17, 235, 235), np.float32) if w_ is None else np.concatenate([w_, np.ones((1, 235, 235), np.float32)]).astype(np.float32)
                 for nm in SETS:
-                    p = np.mean([torch.sigmoid(net(torch.from_numpy(np.concatenate([z, e])[None])))[0].numpy() for net in DUO[w][nm]], 0); p = [at(v) for v in p]
+                    p = np.mean([torch.sigmoid(net(torch.from_numpy(np.concatenate([z, e, w_][:3 if net.c[0].in_channels > 15 else 2])[None])))[0].numpy() for net in DUO[w][nm]], 0); p = [at(v) for v in p]
                     P[q][nm + " raw"] = (p[0], p[3]); P[q][nm + " comp"] = (p[7], p[9]); P[q]["all " + nm] = np.minimum.accumulate(np.array(p[6:]), 0)
         for L in T:
             a, b = L - 10, L - 5; r = []
@@ -119,7 +124,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--archive", action="append"); ap.add_argument("--composites"); ap.add_argument("--from", dest="d0"); ap.add_argument("--to", dest="d1"); ap.add_argument("--fake", action="store_true")
     ap.add_argument("--proxy", action="store_true", help="no gauges: the composite itself at 400 land points stands for them"); ap.add_argument("--step", type=int, default=20); ap.add_argument("--jobs", type=int, default=4); a = ap.parse_args()
     d0, d1 = date.fromisoformat(a.d0), date.fromisoformat(a.d1); F = gc.Frames(a.archive); NETS = gc.Networks(os.path.join(ROOT, "model")); WH = ("fold1", "fold2", "fold3", "all")
-    SMALL = [load(N.Small, f"small_{w}") for w in WH]; DUO = [{k: [load(Q.Duo, f"{f}_{w}") for f in v] for k, v in SETS.items()} for w in WH]
+    SMALL = [load(N.Small, f"small_{w}") for w in WH]; DUO = [{k: [load((lambda: Q.Duo(cin=32)) if f.endswith("ec") else Q.Duo, f"{f}_{w}") for f in v] for k, v in SETS.items()} for w in WH]
     days = [d0 + timedelta(days=k) for k in range((d1 - d0).days + 1)]; days = [d for d in days if any(t.date() == d for t in F.path)]
     STEP = a.step
     if a.proxy:
@@ -145,7 +150,7 @@ if __name__ == "__main__":
         for tr in range(8):
             ST = gc.stations(tok)
             if ST: break
-            print("  no station list; again in 3 minutes", flush=True); time.sleep(180)
+            print("  no station list; again in 10 minutes", flush=True); time.sleep(600)
         if not ST: raise SystemExit("the gauge API does not answer")
         G, t_end = {}, time.time() + 7200               # the service answers on and off: keep what came, ask only the others again
         for tr in range(8):
