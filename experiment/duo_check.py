@@ -21,7 +21,7 @@ torch.set_num_threads(1)                    # before the work is split into proc
 five = timedelta(minutes=5); LEADS = (10, 30, 60); QS = sorted({q for L in LEADS for q in (L - 10, L - 5) if q}); LATE = 20
 SETS = {k: v for k, v in json.load(open(os.path.join(HERE, "duo_sets.json"))).items() if all(os.path.exists(os.path.join(HERE, f + "_all.npz")) for f in v)}
 TAUS = (.2, .3, .4, .5); CC = [.3, .6, 1.5, 3, 6, 12]
-KINDS = ["site", "carried composite", "small+"] + [f"{k} {h}" for k in SETS for h in ("raw", "comp")]
+KINDS = ["site", "carried composite", "small+"] + [f"{k} {h}" for k in SETS for h in ("raw", "comp", "mix")]
 COLS = [f"{k}|{c}" for k in KINDS for c in ("rain", "heavy")] + ["mm site"] + [f"mm {k} {t}" for k in SETS for t in TAUS] + ["site_says", "g", "radar", "st", "day", "lead"]
 I = {k: i for i, k in enumerate(COLS)}
 ST = G = F = C = NETS = SMALL = DUO = None
@@ -70,7 +70,7 @@ def day(d):
         for L in T:
             a, b = L - 10, L - 5; r = []
             for nm in KINDS:
-                for j in (0, 1): r.append(P[b][nm][j] if not a and nm.endswith("comp") or not a and nm == "carried composite" else np.maximum(P[b][nm][j], P[a][nm][j] if a else (now >= (.1, 2)[j]) * (1. if nm != "site" or j else 9.)))
+                for j in (0, 1): r.append((r[-2] + r[-4]) / 2 if nm.endswith(" mix") else P[b][nm][j] if not a and nm.endswith("comp") or not a and nm == "carried composite" else np.maximum(P[b][nm][j], P[a][nm][j] if a else (now >= (.1, 2)[j]) * (1. if nm != "site" or j else 9.)))
             r.append((mm[a] + mm[b]) / 12)
             for nm in SETS:
                 p = P[b]["all " + nm] if not a else (P[a]["all " + nm] + P[b]["all " + nm]) / 2; mid = np.sqrt(np.array(CC) * np.array(CC[1:] + [24])); mid = np.r_[0, mid]
